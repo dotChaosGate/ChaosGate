@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.43
+
+- Texture pack updates show on the Updates page. Needs Texture Packs 1.4.4.
+- CRT filters cover the whole window with Fragment Ultrawide on.
+- Fragment Ultrawide on DX12 keeps the HUD at the screen edges at every UI resolution.
+- The saved login is only typed into the login box.
+- From this version on, an update that gets cut off no longer breaks ChaosGate.
+- The launcher says why the game closed when it closes right after starting.
+- Clearer launcher messages for a missing ISO, no connection and failed updates.
+- The launcher log leaves out your computer's user name.
+- For plugin makers: `OfferUpdate`, and several keys in one `RequestTextureSwap` (API levels 26 and 27).
+
 ## 0.8.42
 
 - Inkwell and Fragment Ultrawide work together on Vulkan. By HaseoSora.
