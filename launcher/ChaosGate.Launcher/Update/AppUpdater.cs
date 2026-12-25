@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace ChaosGate;
@@ -40,6 +41,9 @@ internal sealed class AppUpdater
     public const string ExeName = "ChaosGate Launcher.exe", LegacyExeName = "ChaosGate.exe";
 
     private static readonly string[] RootFiles = { ExeName, LegacyExeName, "ChaosGate.dll", "ChaosGate.deps.json", "ChaosGate.runtimeconfig.json", "ChaosGate.pdb" };
+    // Without these the launcher can't start, and only a started launcher can finish or undo an update.
+    // In the order a new version goes in: a runtimeconfig works with an older dll, not with a newer one.
+    private static readonly string[] StartFiles = { "ChaosGate.runtimeconfig.json", "ChaosGate.deps.json", "ChaosGate.dll", LegacyExeName, ExeName };
     private static readonly string[] InUseChecks = { "overlay/chaosgate_overlay.dll", "framework/ChaosGate.Framework.dll", "bridge/ChaosGate.Bridge.exe" };
 
     public string AppDir { get; }
@@ -60,6 +64,8 @@ internal sealed class AppUpdater
 #if CHAOSGATE_TEST
     public int FailAfterMoves { get; set; } = -1;
     public bool CrashOnFailure { get; set; }
+    public int FailAfterRestoreMoves { get; set; } = -1;
+    public static int PlainSwaps;
     public Action? BeforeTrialKill { get; set; }
 #endif
 
@@ -147,6 +153,7 @@ internal sealed class AppUpdater
             try
             {
                 File.WriteAllText(tmp, json);
+                Flush(tmp);
                 File.Move(tmp, StatePath, overwrite: true);
                 return;
             }
@@ -552,6 +559,8 @@ internal sealed class AppUpdater
             throw new IOException("The old rollback copy in data\\update\\previous could not be removed. Delete it and try again.");
         Directory.CreateDirectory(PreviousDir);
         CleanFailed();
+        foreach (var f in r.Files)
+            Flush(Path.Combine(staging, f.Path));
 
         File.WriteAllText(PendingPath, AppReleases.Serialize(r));
         state.Phase = Applying;
@@ -568,15 +577,18 @@ internal sealed class AppUpdater
         var count = 0;
         try
         {
-            // The exes go last out and first in, so the folder is without a launcher exe for as short as possible.
-            foreach (var rel in moves.Where(m => !IsExe(m)))
+            foreach (var rel in moves.Where(m => StartRank(m) < 0))
                 Move(Full(rel), Path.Combine(PreviousDir, rel), ref count);
-            foreach (var f in r.Files.Where(f => !IsExe(f.Path)))
+            foreach (var f in r.Files.Where(f => StartRank(f.Path) < 0))
                 Move(Path.Combine(staging, f.Path), Full(f.Path), ref count);
-            foreach (var rel in moves.Where(IsExe))
+            // Each start file is replaced in one step, so a stop at any point leaves a launcher that starts.
+            foreach (var f in r.Files.Where(f => StartRank(f.Path) >= 0).OrderBy(f => StartRank(f.Path)))
+                if (moves.Contains(f.Path, StringComparer.OrdinalIgnoreCase))
+                    Move(Path.Combine(staging, f.Path), Full(f.Path), ref count, Path.Combine(PreviousDir, f.Path));
+                else
+                    Move(Path.Combine(staging, f.Path), Full(f.Path), ref count);
+            foreach (var rel in moves.Where(m => StartRank(m) >= 0 && !r.Files.Any(f => f.Path.Equals(m, StringComparison.OrdinalIgnoreCase))))
                 Move(Full(rel), Path.Combine(PreviousDir, rel), ref count);
-            foreach (var f in r.Files.Where(f => IsExe(f.Path)))
-                Move(Path.Combine(staging, f.Path), Full(f.Path), ref count);
 
             var placed = r.Files.Select(f => AppReleases.Describe(AppDir, f.Path));
             if (AppReleases.FilesTreeHash(placed) != r.TreeSha256)
@@ -610,8 +622,7 @@ internal sealed class AppUpdater
         }
     }
 
-    private static bool IsExe(string rel) =>
-        rel.Equals(LegacyExeName, StringComparison.OrdinalIgnoreCase) || rel.Equals(ExeName, StringComparison.OrdinalIgnoreCase);
+    private static int StartRank(string rel) => Array.FindIndex(StartFiles, f => f.Equals(rel, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Existing files the new version replaces or that belong to ChaosGate: they move to the rollback copy.</summary>
     public List<string> PlanMoves(IEnumerable<string> newFiles, AppRelease? installed)
@@ -670,15 +681,83 @@ internal sealed class AppUpdater
 
     private string Full(string rel) => Path.Combine(AppDir, rel.Replace('/', Path.DirectorySeparatorChar));
 
-    private void Move(string from, string to, ref int count)
+    // keep: where the file now at "to" goes.
+    private void Move(string from, string to, ref int count, string? keep = null)
     {
 #if CHAOSGATE_TEST
         if (FailAfterMoves >= 0 && count >= FailAfterMoves)
             throw new IOException("test failure after " + count + " moves");
 #endif
-        MoveRetry(from, to);
+        if (keep != null)
+            SwapRetry(from, to, keep);
+        else
+            MoveRetry(from, to);
         count++;
     }
+
+    // Puts "from" in place of "to", which goes to "keep", without a moment where "to" is missing.
+    private static void SwapRetry(string from, string to, string keep)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(keep)!);
+        for (var attempt = 0; attempt < 3 && File.Exists(to); attempt++)
+        {
+            if (attempt > 0)
+                Thread.Sleep(150 * attempt);
+            if (Swap(from, to, keep))
+                return;
+        }
+        // Drives without hard links, or a file another program holds.
+#if CHAOSGATE_TEST
+        PlainSwaps++;
+#endif
+        if (File.Exists(to))
+            MoveRetry(to, keep);
+        MoveRetry(from, to);
+    }
+
+    private static bool Swap(string from, string to, string keep)
+    {
+        // Windows refuses to overwrite a running exe unless the file has a second name.
+        if (CreateHardLinkW(keep, to, IntPtr.Zero))
+        {
+            try
+            {
+                File.Move(from, to, overwrite: true);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                TryDelete(keep);
+            }
+        }
+        // A loaded dll can only be renamed; ReplaceFile does both renames in one call.
+        if (!ReplaceFileW(to, from, keep, ReplaceIgnoreMergeErrors | ReplaceIgnoreAclErrors, IntPtr.Zero, IntPtr.Zero))
+            return false;
+        // ReplaceFile also carries the old file's download mark over.
+        TryDelete(to + ":Zone.Identifier");
+        return true;
+    }
+
+    // Renames can reach the disk before the contents do; after a power loss such a file is empty.
+    private static void Flush(string path)
+    {
+        try
+        {
+            using var f = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+            f.Flush(flushToDisk: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private const uint ReplaceIgnoreMergeErrors = 2, ReplaceIgnoreAclErrors = 4;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateHardLinkW(string name, string existing, IntPtr security);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool ReplaceFileW(string replaced, string replacement, string backup, uint flags, IntPtr exclude, IntPtr reserved);
 
     // Same volume, so this is a rename, which Windows allows for a running exe. Retries cover a virus scanner's brief hold.
     private static void MoveRetry(string from, string to)
@@ -710,25 +789,44 @@ internal sealed class AppUpdater
     {
         var failed = Path.Combine(UpdateDir, "failed-" + Guid.NewGuid().ToString("N")[..8]);
         var restored = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var count = 0;
+        void Step()
+        {
+#if CHAOSGATE_TEST
+            if (FailAfterRestoreMoves >= 0 && count >= FailAfterRestoreMoves)
+                throw new IOException("test failure after " + count + " restore moves");
+#endif
+            count++;
+        }
         if (Directory.Exists(PreviousDir))
         {
-            // Exe first, so the folder is without one for as short as possible.
             var files = Directory.GetFiles(PreviousDir, "*", SearchOption.AllDirectories)
                 .Select(f => Path.GetRelativePath(PreviousDir, f).Replace('\\', '/'))
                 .Where(AppReleases.ValidPath)
-                .OrderBy(rel => IsExe(rel) ? 0 : 1).ThenBy(rel => rel, StringComparer.Ordinal);
+                .OrderByDescending(StartRank).ThenBy(rel => rel, StringComparer.Ordinal);
             foreach (var rel in files)
             {
-                if (File.Exists(Full(rel)))
+                Step();
+                if (!File.Exists(Full(rel)))
+                    MoveRetry(Path.Combine(PreviousDir, rel), Full(rel));
+                else if (StartRank(rel) >= 0)
+                    SwapRetry(Path.Combine(PreviousDir, rel), Full(rel), Path.Combine(failed, rel));
+                else
+                {
                     MoveRetry(Full(rel), Path.Combine(failed, rel));
-                MoveRetry(Path.Combine(PreviousDir, rel), Full(rel));
+                    Step();
+                    MoveRetry(Path.Combine(PreviousDir, rel), Full(rel));
+                }
                 restored.Add(rel);
             }
         }
         var planned = new HashSet<string>(moves, StringComparer.OrdinalIgnoreCase);
         foreach (var rel in newFiles.Where(AppReleases.ValidPath))
             if (!restored.Contains(rel) && !planned.Contains(rel) && File.Exists(Full(rel)))
+            {
+                Step();
                 MoveRetry(Full(rel), Path.Combine(failed, rel));
+            }
         ForceDeleteDir(PreviousDir);
         RemoveEmptyDirs(newFiles.Concat(moves));
         ForceDeleteDir(failed);
