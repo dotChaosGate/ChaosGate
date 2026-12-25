@@ -17,6 +17,7 @@
 #include "area.h"
 #include "codewrite.h"
 #include "log.h"
+#include "memory.h"
 #include "place.h"
 #include "scenery.h"
 #include "shadow.h"
@@ -409,9 +410,29 @@ constexpr uint32_t kTextRva = 0x376A00B;
 struct Places {
     uint32_t light, lightCall, lightMany, lightManyCall, converted, build, same, sameCall, bake, look;
 };
-constexpr Places kPlaces[] = {
-    // 0.1.825a
-    {0xB57BD0, 0xB2FB48, 0xB1B480, 0xB2FA61, 0xB577E8, 0xFD4A20, 0xB0BC60, 0xAFDEC9, 0xB1410, 0x186BA0},
+// Each must match once in the client. at: where 0.1.825a has it, looked at first. skip: from the pattern's start to the place.
+struct Site {
+    uint32_t Places::*place;
+    const char* id;
+    uint32_t at, skip;
+    const char* pattern;
+};
+constexpr Site kSites[] = {
+    {&Places::light, "cg.toon.light", 0xB57BD0, 0,
+     "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC E8 00 00 00 48 8D AC 24 80 00 00 00 44 0F 29 6D 50"},
+    {&Places::lightCall, "cg.toon.light.call", 0xB2FB48, 0, "E8 ?? ?? ?? ?? 90 0F 10 85 60 03 00 00 0F 29 85 80 02 00 00"},
+    {&Places::lightMany, "cg.toon.lightmany", 0xB1B480, 0, "49 89 D0 48 8B 42 30 31 D2"},
+    {&Places::lightManyCall, "cg.toon.lightmany.call", 0xB2FA61, 0, "E8 ?? ?? ?? ?? 90 0F 10 85 50 01 00 00 0F 29 85 80 02 00 00"},
+    {&Places::converted, "cg.toon.converted", 0xB577E8, 0, "48 83 FF FD 48 8B 9D F0 00 00 00"},
+    {&Places::build, "cg.toon.build", 0xFD4A20, 0,
+     "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 28 01 00 00 44 0F 29 BC 24 10 01 00 00 44 0F 29 B4 24 00 01 00 00 "
+     "44 0F 29 AC 24 F0 00 00 00 44 0F 29 A4 24 E0 00 00 00 66 44 0F 7F 9C 24 D0 00 00 00"},
+    {&Places::same, "cg.toon.same", 0xB0BC60, 0, "56 57 48 83 EC 28 0F B6 41 54"},
+    {&Places::sameCall, "cg.toon.same.call", 0xAFDEC9, 14,
+     "48 8D ?? A0 00 00 00 48 8D ?? A0 00 00 00 E8 ?? ?? ?? ?? 84 C0 0F 84 ?? ?? ?? ?? 0F B6"},
+    {&Places::bake, "cg.toon.bake", 0xB1410, 0,
+     "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC C8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 40 FE FF FF FF 4C 89 CF 48 89 CE"},
+    {&Places::look, "cg.toon.look", 0x186BA0, 0, "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC E8 00 00 00 4C 89 C6"},
 };
 // The start of the function that picks a model's lights.
 constexpr uint8_t kBuildCode[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x28, 0x01};
@@ -693,15 +714,17 @@ bool Hook(uint64_t image, std::string& why)
         return *reinterpret_cast<const uint8_t*>(image + site) == 0xE8 && rel == int32_t(target) - int32_t(site + 5);
     };
     const auto starts = [&](uint32_t site, const auto& code) { return std::memcmp(reinterpret_cast<const void*>(image + site), code, sizeof code) == 0; };
-    const Places* found = std::find_if(std::begin(kPlaces), std::end(kPlaces), [&](const Places& p) {
-        return calls(p.lightCall, p.light) && calls(p.lightManyCall, p.lightMany) && calls(p.sameCall, p.same) && starts(p.build, kBuildCode) &&
-               starts(p.look, kLookCode) && starts(p.bake, kBakeCode) && starts(p.converted, kConvertedCode);
+    Places p{};
+    const bool found = std::all_of(std::begin(kSites), std::end(kSites), [&](const Site& s) {
+        const uint64_t at = memory::ResolveNear(s.id, s.pattern, s.at - s.skip);
+        p.*s.place = at ? uint32_t(at - image) + s.skip : 0;
+        return at != 0;
     });
-    if (found == std::end(kPlaces)) {
+    if (!found || !calls(p.lightCall, p.light) || !calls(p.lightManyCall, p.lightMany) || !calls(p.sameCall, p.same) ||
+        !starts(p.build, kBuildCode) || !starts(p.look, kLookCode) || !starts(p.bake, kBakeCode) || !starts(p.converted, kConvertedCode)) {
         why = "the model code is not one it knows";
         return false;
     }
-    const Places& p = *found;
     uint64_t one = 0, many = 0, build = 0, look = 0, same = 0, bake = 0;
     if (!Jump("toon.light", uint64_t(&Light), one) || !Jump("toon.lightmany", uint64_t(&LightMany), many) ||
         !Jump("toon.build", uint64_t(&Build), build) || !Jump("toon.look", uint64_t(&LookAt), look) ||
@@ -820,27 +843,39 @@ void Install(bool vulkan)
     if (image + kTextRva >= data && hint < size && size - hint > kMaxText)
         text = Find(data + hint, kMaxText, length);
     if (!text)
-        text = Find(data, size, length);
+        text = ink::Once(Find, data, size, length);
     if (!text) {
         Log("toon: off, the scene shader was not found");
         g_state = kNoMatch;
         return;
     }
-    std::string copy(text, length), why;
-    if (!Rewrite(copy.data(), length, why, vulkan && ultrawide::Enabled()) || !Hook(uint64_t(image), why)) {
+    const auto write = [&](const std::string& s) {
+        DWORD old = 0;
+        if (!VirtualProtect(text, length, PAGE_READWRITE, &old))
+            return false;
+        std::memcpy(text, s.data(), length);
+        VirtualProtect(text, length, old, &old);
+        return true;
+    };
+    const std::string stock(text, length);
+    std::string copy = stock, why;
+    if (!Rewrite(copy.data(), length, why, vulkan && ultrawide::Enabled())) {
         Log("toon: off, %s", why.c_str());
         g_state = kNoMatch;
         return;
     }
-    DWORD old = 0;
-    if (!VirtualProtect(text, length, PAGE_READWRITE, &old)) {
-        // The hooks stay idle: g_on is never set without the shader.
+    if (!write(copy)) {
         Log("toon: off, the shader text could not be written (%lu)", GetLastError());
         g_state = kNoMatch;
         return;
     }
-    std::memcpy(text, copy.data(), length);
-    VirtualProtect(text, length, old, &old);
+    // After the text: on DX12 the client is already running and a search takes long. Unhooked, the new text draws as before.
+    if (!Hook(uint64_t(image), why)) {
+        write(stock);
+        Log("toon: off, %s", why.c_str());
+        g_state = kNoMatch;
+        return;
+    }
     Log("toon: cel shading added to the scene shader at +0x%llX", (unsigned long long)(text - image));
     g_ready = true;
     g_state = kReady;

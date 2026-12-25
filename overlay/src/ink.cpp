@@ -159,6 +159,13 @@ bool ReadOnlyData(char*& data, size_t& size, char*& image)
     return false;
 }
 
+char* Once(char* (*find)(char*, size_t, size_t&), char* data, size_t size, size_t& length)
+{
+    char* text = find(data, size, length);
+    size_t other = 0;
+    return text && !find(text + length, size - size_t(text + length - data), other) ? text : nullptr;
+}
+
 void EditShader(bool vulkan)
 {
     static std::atomic<bool> done{false};
@@ -186,7 +193,7 @@ void EditShader(bool vulkan)
         std::memcmp(data + hint, kBegin.data(), kBegin.size()) == 0)
         text = Find(data + hint, kMaxText, length);
     if (!text)
-        text = Find(data, size, length);
+        text = Once(Find, data, size, length);
     if (!text) {
         Log("ink: off, the present shader was not found");
         return;

@@ -12,8 +12,10 @@
 
 #include "area.h"
 #include "codewrite.h"
+#include "ink.h"
 #include "inklog.h"
 #include "log.h"
+#include "memory.h"
 #endif
 
 namespace cg::shadow {
@@ -148,10 +150,12 @@ const Part kParts[] = {
 struct Places {
     uint32_t text[std::size(kParts)], call, pass, weights;
 };
-constexpr Places kPlaces[] = {
-    // 0.1.825a
-    {{0x3770F70, 0x37713D0, 0x3771538}, 0xB01E40, 0xB29FA0, 0xB2A7DA},
-};
+// Where client 0.1.825a has them; anywhere else is searched for and must match once.
+constexpr Places kKnown = {{0x3770F70, 0x37713D0, 0x3771538}, 0xB01E40, 0xB29FA0, 0xB2A7DA};
+constexpr char kPassSig[] = "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 08 03 00 00 48 8D AC 24 80 00 00 00 44 0F 29 BD 70 02 00 00";
+constexpr char kCallSig[] = "E8 ?? ?? ?? ?? 90 48 89 FA 45 31 E4";
+constexpr char kWeightsSig[] = "C7 85 10 01 00 00 00 00 00 00 F3 0F 11 95 14 01 00 00";
+constexpr uint32_t kWeightsSkip = 0x12;
 constexpr uint8_t kWeightsCode[] = {0x48, 0xC7, 0x85, 0x18, 0x01, 0x00, 0x00, 0, 0, 0, 0};
 
 struct Group {
@@ -278,23 +282,53 @@ void Install(uint64_t image)
     };
     constexpr size_t kCountOfParts = std::size(kParts);
     // Check the code before following any pointer.
+    const uint64_t pass = memory::ResolveNear("cg.shadow.pass", kPassSig, kKnown.pass),
+                   call = pass ? memory::ResolveNear("cg.shadow.call", kCallSig, kKnown.call) : 0,
+                   weights = call ? memory::ResolveNear("cg.shadow.weights", kWeightsSig, kKnown.weights - kWeightsSkip) : 0;
+    char *data = nullptr, *base = nullptr;
+    size_t size = 0;
     int32_t rel = 0;
-    const Places* found = std::find_if(std::begin(kPlaces), std::end(kPlaces), [&](const Places& p) {
+    Places p{};
+    bool known = weights && ink::ReadOnlyData(data, size, base);
+    if (known) {
+        p = {{}, uint32_t(call - image), uint32_t(pass - image), uint32_t(weights - image) + kWeightsSkip};
         std::memcpy(&rel, reinterpret_cast<const void*>(image + p.call + 1), 4);
-        return *reinterpret_cast<const uint8_t*>(image + p.call) == 0xE8 && rel == int32_t(p.pass) - int32_t(p.call + 5) &&
-               std::memcmp(reinterpret_cast<const void*>(image + p.weights), kWeightsCode, sizeof kWeightsCode) == 0;
-    });
+        known = *reinterpret_cast<const uint8_t*>(image + p.call) == 0xE8 && rel == int32_t(p.pass) - int32_t(p.call + 5) &&
+                std::memcmp(reinterpret_cast<const void*>(image + p.weights), kWeightsCode, sizeof kWeightsCode) == 0;
+    }
+    const std::string_view all(data, size);
+    const auto holds = [&](const Text* t, const Part& part) {
+        return t->size == part.length && t->data >= data && t->data + part.length <= data + size &&
+               std::string_view(t->data, part.length).starts_with(part.begins);
+    };
+    // The text must be in the client once, and so must the pointer to it.
+    const auto search = [&](const Part& part) -> Text* {
+        const size_t at = all.find(part.begins);
+        if (at == std::string_view::npos || all.find(part.begins, at + 1) != std::string_view::npos)
+            return nullptr;
+        Text* only = nullptr;
+        for (size_t n = 0; n + sizeof(Text) <= size; n += 8) {
+            Text* t = reinterpret_cast<Text*>(data + n);
+            if (t->data != data + at)
+                continue;
+            if (only)
+                return nullptr;
+            only = t;
+        }
+        return only && holds(only, part) ? only : nullptr;
+    };
     Text* text[kCountOfParts];
-    bool known = found != std::end(kPlaces);
     for (size_t n = 0; known && n < kCountOfParts; n++) {
-        text[n] = reinterpret_cast<Text*>(image + found->text[n]);
-        known = text[n]->size == kParts[n].length && std::string_view(text[n]->data, kParts[n].length).starts_with(kParts[n].begins);
+        char* at = reinterpret_cast<char*>(image + kKnown.text[n]);
+        text[n] = reinterpret_cast<Text*>(at);
+        if (at < data || at + sizeof(Text) > data + size || !holds(text[n], kParts[n]))
+            text[n] = search(kParts[n]);
+        known = text[n] != nullptr;
     }
     if (!known) {
         Log("shadow: off, the shadow code is not one it knows");
         return;
     }
-    const Places& p = *found;
     uint8_t code[14] = {0xFF, 0x25, 0, 0, 0, 0};
     const uint64_t target = uint64_t(&Draw);
     std::memcpy(code + 6, &target, 8);

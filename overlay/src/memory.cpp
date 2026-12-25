@@ -1418,6 +1418,15 @@ uint64_t Resolve(const char* id, const char* pattern)
     return 0;
 }
 
+uint64_t ResolveNear(const char* id, const char* pattern, uint32_t rva)
+{
+    Pattern pat;
+    if (!LoadModuleFacts() || !ParsePattern(pattern, pat))
+        return 0;
+    const uint64_t at = VerifyAt(pat, rva);
+    return at ? at : Resolve(id, pattern);
+}
+
 uint32_t Read(uint64_t addr, void* out, uint32_t len)
 {
     if (!out || !len)

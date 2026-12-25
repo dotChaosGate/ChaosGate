@@ -23,4 +23,7 @@ std::string Compact(std::string_view text);
 // The client's .rdata, where its shader texts are.
 bool ReadOnlyData(char*& data, size_t& size, char*& image);
 
+// The only text find (one of the Find functions) sees in the block; null when there is a second one.
+char* Once(char* (*find)(char*, size_t, size_t&), char* data, size_t size, size_t& length);
+
 } // namespace cg::ink

@@ -14,6 +14,8 @@ uint64_t AbsAddress(uint64_t idaAddress);
 // per exe build and checked against the pattern before use. Pattern: hex bytes, "??" or "?" wildcards, any spacing.
 // 0 on no match.
 uint64_t Resolve(const char* id, const char* pattern);
+// Same, but looks at rva first: the scan runs only when the pattern is not there.
+uint64_t ResolveNear(const char* id, const char* pattern, uint32_t rva);
 
 // Copies up to len bytes, stopping at unreadable pages. Returns bytes copied.
 uint32_t Read(uint64_t addr, void* out, uint32_t len);
