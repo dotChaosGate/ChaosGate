@@ -1081,6 +1081,8 @@ public sealed class MainForm : Form
             _overlayRow.Set("Overlay files missing in the ChaosGate folder", Level.Bad, MissingFilesText);
         else if (!_install.BackendSupportsOverlay)
             _overlayRow.Set("Won't load with this renderer", Level.Warn);
+        else if (WineMode.OnMac && !_install.IsDx12)
+            _overlayRow.Set("Needs DirectX 12 on Mac", Level.Warn, StartDiagnostics.MacText);
         else if (_install.IsDx12 && !Dx12Loader.Available)
             _overlayRow.Set("DX12 loader missing in the ChaosGate folder", Level.Bad, MissingFilesText);
         else if (OverlayBlock() is { } block)

@@ -16,6 +16,7 @@ public static class WineMode
     public static bool IsWine { get; } = WineVersion() != null;
     public static string HostSystem { get; } = IsWine ? HostSysname() : "";
     public static bool OnLinux => IsWine && HostSystem.Equals("Linux", StringComparison.OrdinalIgnoreCase);
+    public static bool OnMac => IsWine && HostSystem.Equals("Darwin", StringComparison.OrdinalIgnoreCase);
 
     public static string ShippedLoader => Path.Combine(LauncherSettings.AppDir, "wine", "vulkan-1.dll");
     private static string SystemLoader => Path.Combine(Environment.SystemDirectory, "vulkan-1.dll");

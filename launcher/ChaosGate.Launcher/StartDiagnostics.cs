@@ -20,6 +20,7 @@ public static class StartDiagnostics
 
     public const string AdminText = "The overlay can't load because ChaosGate, the game or the official launcher is set to run as administrator. Turn off 'Run as administrator'.";
     public const string ElevationText = "Windows did not start it because it is set to run as administrator. Turn off 'Run as administrator' for the game and the official launcher.";
+    public const string MacText = "On Mac the overlay needs DirectX 12. Set it in Game settings.";
     public const string NoVulkanText = "The overlay can't load because Vulkan isn't installed. Update your graphics driver.";
 
     private const string LayersKey = @"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers";
@@ -65,10 +66,14 @@ public static class StartDiagnostics
     public static bool LoaderTooOld(Version? v) => v != null && v < AddLayerPathLoader;
 
     /// <summary>The status-line warning for a Vulkan start with the overlay on, or null. direct: without the official launcher.</summary>
-    public static string? Warning(StartFacts f, bool direct = false)
+    public static string? Warning(StartFacts f, bool direct = false) => Warning(f, direct, WineMode.IsWine, WineMode.OnMac);
+
+    public static string? Warning(StartFacts f, bool direct, bool wine, bool mac)
     {
+        if (mac)
+            return MacText;
         // Wine reports every process as elevated and ships its own vulkan-1.dll as version 1.0.0.
-        if (WineMode.IsWine)
+        if (wine)
             return null;
         if (f.Elevated || (f.RunAsAdmin.Count > 0 && !(direct && f.OnlyLauncherAsAdmin)))
             return AdminText;
