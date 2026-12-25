@@ -93,11 +93,11 @@ public static class StartDiagnostics
                + (WineMode.IsWine ? " wine=" + (WineMode.HostSystem.Length == 0 ? "unknown" : WineMode.HostSystem) : "");
     }
 
-    /// <summary>Loader variables already set in ChaosGate's own environment, which the client inherits.</summary>
+    /// <summary>Renderer and loader variables already set in ChaosGate's own environment, which the client inherits.</summary>
     public static List<string> InheritedLoaderVariables()
     {
         string[] names = { "VK_ADD_LAYER_PATH", "VK_LAYER_PATH", "VK_INSTANCE_LAYERS", "VK_LOADER_LAYERS_ENABLE", "VK_LOADER_LAYERS_DISABLE",
-                           "VK_LOADER_DISABLE_INST_EXT_FILTER" };
+                           "VK_LOADER_DISABLE_INST_EXT_FILTER", "WGPU_BACKEND" };
         return names.Where(n => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(n))).ToList();
     }
 
