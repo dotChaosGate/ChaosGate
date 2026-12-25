@@ -920,7 +920,7 @@ public sealed class MainForm : Form
             var r = await BridgeClient.RunAsync("notes", _install.Root);
             if (!CheckBridge(r, "Could not load the patch notes"))
                 return;
-            SetBusy(false, "Ready.");
+            SetBusy(false, ReadyText);
             using var dlg = new NotesForm(r.Notes ?? "");
             dlg.ShowDialog(this);
         }
