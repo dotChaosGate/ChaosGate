@@ -117,9 +117,9 @@ const char* Type(HWND hwnd, const std::wstring& text)
             return kNotSent;
         Sleep(kCharGapMs);
     }
+    Sleep(100);
     if (const char* why = Refused(hwnd))
         return why;
-    Sleep(100);
     INPUT enter{};
     enter.type = INPUT_KEYBOARD;
     enter.ki.wVk = VK_RETURN;
