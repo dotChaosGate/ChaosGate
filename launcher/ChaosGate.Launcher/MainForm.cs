@@ -1792,7 +1792,6 @@ public sealed class MainForm : Form
         catch (Exception ex) { Program.Log("save window position: " + ex.Message); }
     }
 
-    /// <summary>The newest log, or the newest of the kind the status line names.</summary>
     public static FileInfo? LogToOpen(string dir, string status)
     {
         if (!Directory.Exists(dir))
