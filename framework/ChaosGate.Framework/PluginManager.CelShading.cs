@@ -1,11 +1,27 @@
 namespace ChaosGate;
 
+/// <summary>What became of a plugin's cel shading request (API level 26).</summary>
+public enum CelShadingRequestState
+{
+    /// <summary>The plugin did not ask, or its request does not count now.</summary>
+    None,
+    /// <summary>Cel shading will be on at the next game start.</summary>
+    On,
+    /// <summary>overlay.ini could not be written; the next request tries again.</summary>
+    NotSaved,
+    /// <summary>Fragment Ultrawide is on, and cel shading works with it on Vulkan only.</summary>
+    NeedsVulkan,
+}
+
 public sealed partial class PluginContext
 {
     /// <summary>Asks for the overlay's cel shading, drawn shadows, scenery light and outlines from the next game start, or
     /// withdraws the request (API level 25). Disabling, updating or uninstalling withdraws it. Render thread only. True
     /// when they will be on; Fragment Ultrawide requires the compatible Vulkan overlay.</summary>
     public bool RequestCelShading(bool wanted) => PluginManager.RequestCelShading(Manifest.InternalName, wanted);
+
+    /// <summary>Why <see cref="RequestCelShading"/> answered as it did (API level 26). Render thread only.</summary>
+    public CelShadingRequestState CelShadingRequest => PluginManager.CelShadingRequest(Manifest.InternalName);
 }
 
 internal static partial class PluginManager
@@ -53,6 +69,12 @@ internal static partial class PluginManager
         SyncCelShading();
         return CelShadingNext;
     }
+
+    public static CelShadingRequestState CelShadingRequest(string name) =>
+        !OnRenderThread(name) ? CelShadingRequestState.None
+        : _csError != null ? CelShadingRequestState.NotSaved
+        : !_csNext || !State.CelShading.Contains(name, StringComparer.OrdinalIgnoreCase) ? CelShadingRequestState.None
+        : CelShadingNext ? CelShadingRequestState.On : CelShadingRequestState.NeedsVulkan;
 
     // Turning it off needs no restart: without a style from the plugin the overlay changes nothing.
     public static string? CelShadingRestart(PluginEntry e) =>
