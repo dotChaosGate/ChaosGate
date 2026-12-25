@@ -58,28 +58,33 @@ internal static partial class PluginManager
 
     // Key requests count while the plugin is installed and not held, enabled or not, so a later enable or style change
     // needs no restart. An update keeps them; uninstalling drops them.
-    public static bool RequestTextureKey(string name, TextureKey key, int scale)
+    public static bool RequestTextureKeys(string name, params (TextureKey Key, int Scale)[] keys)
     {
-        if (key.Width <= 0 || key.Height <= 0 || key.Format != 0)
-            throw new ArgumentOutOfRangeException(nameof(key), "the key needs a positive size and format 0");
-        if (scale < 0 || scale > 8 || (long)key.Width * scale > 2048 || (long)key.Height * scale > 2048)
-            throw new ArgumentOutOfRangeException(nameof(scale), "scale is 0 (withdraw) or 1 to 8, at most 2048 on each side");
+        foreach (var (key, scale) in keys)
+        {
+            if (key.Width <= 0 || key.Height <= 0 || key.Format != 0)
+                throw new ArgumentOutOfRangeException(nameof(key), "the key needs a positive size and format 0");
+            if (scale < 0 || scale > 8 || (long)key.Width * scale > 2048 || (long)key.Height * scale > 2048)
+                throw new ArgumentOutOfRangeException(nameof(scale), "scale is 0 (withdraw) or 1 to 8, at most 2048 on each side");
+        }
         if (!OnRenderThread(name))
             return false;
-        var prefix = key + " x";
         var list = State.TextureKeys.TryGetValue(name, out var l) ? l : new List<string>();
-        var text = PromoteText(key, scale);
-        var had = list.Any(t => t.Equals(text, StringComparison.OrdinalIgnoreCase));
-        var changed = scale == 0 ? list.RemoveAll(t => t.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) > 0 : !had;
+        var changed = false;
+        foreach (var (key, scale) in keys)
+        {
+            var text = PromoteText(key, scale);
+            if (scale != 0 && list.Contains(text, StringComparer.OrdinalIgnoreCase))
+                continue;
+            var prefix = key + " x";
+            changed |= list.RemoveAll(t => t.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) > 0 || scale != 0;
+            if (scale != 0)
+                list.Add(text);
+        }
         if (!changed && _texSwapKnown && _texSwapError == null)
             return _texSwapNext;
         if (changed)
         {
-            if (scale != 0)
-            {
-                list.RemoveAll(t => t.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
-                list.Add(text);
-            }
             if (list.Count == 0)
                 State.TextureKeys.Remove(name);
             else

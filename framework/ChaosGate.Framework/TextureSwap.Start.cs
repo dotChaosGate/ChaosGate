@@ -10,7 +10,10 @@ public sealed partial class PluginContext
 
     /// <summary>Holds one texture for live changes from the next game start (API level 11). Scale 2..8 adds a k-times HD
     /// image, 1 keeps its size, 0 withdraws. Kept while installed. Key format 0, render thread only.</summary>
-    public bool RequestTextureSwap(TextureKey key, int scale) => PluginManager.RequestTextureKey(Manifest.InternalName, key, scale);
+    public bool RequestTextureSwap(TextureKey key, int scale) => PluginManager.RequestTextureKeys(Manifest.InternalName, (key, scale));
+
+    /// <summary>The same for several textures, saved once (API level 26). Keys not in the list stay as they are.</summary>
+    public bool RequestTextureSwap(params (TextureKey Key, int Scale)[] keys) => PluginManager.RequestTextureKeys(Manifest.InternalName, keys);
 }
 
 // overlay.ini [texswap] keys the framework manages. Swaps are on when enabled is missing; only enabled=0 set by hand
