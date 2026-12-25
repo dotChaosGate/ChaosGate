@@ -135,9 +135,21 @@ public sealed class MainForm : Form
             UpdateUpdateRow($"Version {LauncherUpdate.Version}.");
             await CheckUpdateAsync(startup: false);
         };
-        _overlayCheck.CheckedChanged += (_, _) => { _settings.OverlayEnabled = _overlayCheck.Checked; SaveSettings(); UpdateAll(); };
+        _overlayCheck.CheckedChanged += (_, _) =>
+        {
+            _settings.OverlayEnabled = _overlayCheck.Checked;
+            SaveSettings();
+            UpdateAll();
+            SayNextStart("Overlay and plugins", _overlayCheck.Checked);
+        };
         _closeCheck.CheckedChanged += (_, _) => { _settings.CloseAfterLaunch = _closeCheck.Checked; SaveSettings(); };
-        _autoLoginCheck.CheckedChanged += (_, _) => { _settings.AutoLogin = _autoLoginCheck.Checked; SaveSettings(); UpdateLoginLine(); };
+        _autoLoginCheck.CheckedChanged += (_, _) =>
+        {
+            _settings.AutoLogin = _autoLoginCheck.Checked;
+            SaveSettings();
+            UpdateLoginLine();
+            SayNextStart("Automatic login", _autoLoginCheck.Checked);
+        };
         _watch.Tick += (_, _) => { UpdateGameLine(); ProbeServerIfDue(); };
 
         Shown += async (_, _) =>
@@ -1698,6 +1710,13 @@ public sealed class MainForm : Form
         }
         SetBusy(false, confirm ?? "Repaired.");
         UpdateUpdateRow($"Version {LauncherUpdate.Version}.");
+    }
+
+    // The game reads both choices once, when it starts.
+    private void SayNextStart(string what, bool on)
+    {
+        if (_running && !_settings.Unreadable)
+            SetStatus($"{what} turned {(on ? "on" : "off")}. It applies from the next game start.");
     }
 
     private void SaveSettings()
