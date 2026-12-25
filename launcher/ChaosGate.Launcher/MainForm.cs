@@ -73,6 +73,7 @@ public sealed class MainForm : Form
     private bool _moving;
     private bool _confirmFailed;
     private bool _needsRepair;
+    private bool _readOnlySaid;
 
     private readonly ToolTip _tips = new();
     private readonly System.Windows.Forms.Timer _watch = new() { Interval = 2000 };
@@ -179,8 +180,6 @@ public sealed class MainForm : Form
                 SetStatus("Pick the folder with Epitaph Launcher.exe.");
             else if (updateNote != null)
                 SetStatus(updateNote);
-            else if (LauncherSettings.HomeMoved)
-                SetStatus("ChaosGate can't write to its own folder, so it now uses your Windows user folder. Save your login and add your plugins again.");
             if (!_settings.NoticeSeen)
             {
                 _settings.NoticeSeen = true;
@@ -756,7 +755,9 @@ public sealed class MainForm : Form
             return;
         SetBusy(true, "Checking the install...");
         var install = await ReloadInstallAsync();
-        SetBusy(false, install.Problem ?? ReadyText);
+        var readOnly = LauncherSettings.ReadOnly && Settled && install.HasOfficialLauncher && !_readOnlySaid;
+        _readOnlySaid |= readOnly;
+        SetBusy(false, readOnly ? LauncherSettings.ReadOnlyText : install.Problem ?? ReadyText);
         UpdateAll();
     }
 
@@ -1756,7 +1757,7 @@ public sealed class MainForm : Form
         if (_settings.Unreadable)
             SetStatus(LauncherSettings.UnreadableText);
         try { _settings.Save(); }
-        catch (Exception ex) { SetStatus("Could not save settings: " + ex.Message); }
+        catch (Exception ex) { SetStatus(LauncherSettings.ReadOnly ? LauncherSettings.ReadOnlyText : "Could not save settings: " + ex.Message); }
     }
 
     private void RestoreWindowPosition()

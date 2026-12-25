@@ -21,8 +21,7 @@ internal static class LauncherUpdate
     public static AppUpdater Create()
     {
         RemoteHttp.UserAgentVersion = Version;
-        // The update state belongs to the exe folder, also when the settings are kept in the user folder.
-        var updater = new AppUpdater(LauncherSettings.AppDir, Path.Combine(LauncherSettings.AppDir, "data"), Version, OfficialKeys.Ed25519, OfficialBuild, Program.Log);
+        var updater = new AppUpdater(LauncherSettings.AppDir, LauncherSettings.HomeDir, Version, OfficialKeys.Ed25519, OfficialBuild, Program.Log);
 #if CHAOSGATE_TEST
         if (Environment.GetEnvironmentVariable("CHAOSGATE_TEST_RELEASE_URL") is { Length: > 0 } testUrl)
             updater.ReleaseUrl = testUrl;
