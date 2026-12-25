@@ -791,7 +791,7 @@ public sealed class MainForm : Form
                 SetBusy(false, "The official launcher needs an update.");
                 if (MessageBox.Show(this, "The official launcher needs to update itself.\n\nOpen it now? Close it when it is done, then press Play again.",
                         "ChaosGate", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
-                    await LaunchAsync(direct: false);
+                    await LaunchAsync(direct: false, keepOpen: true);
                 return false;
             }
             if (!CheckBridge(patcher, "Could not check for a launcher update"))
@@ -1238,7 +1238,8 @@ public sealed class MainForm : Form
         _emblem.Mode = _busy || _starting ? GateMode.Busy : _running ? GateMode.Running : ready ? GateMode.Idle : GateMode.Offline;
     }
 
-    private async Task LaunchAsync(bool direct, string? note = null, OfficialLaunch? official = null)
+    // keepOpen: Play is needed again after this start, so "Close ChaosGate when..." waits for the next one.
+    private async Task LaunchAsync(bool direct, string? note = null, OfficialLaunch? official = null, bool keepOpen = false)
     {
         if (_busy || _starting)
             return;
@@ -1340,7 +1341,7 @@ public sealed class MainForm : Form
                     return;
                 }
             }
-            if (_closeCheck.Checked)
+            if (_closeCheck.Checked && !keepOpen)
             {
                 Close();
                 return;
