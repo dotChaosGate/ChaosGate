@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- Inkwell and Fragment Ultrawide work together on Vulkan. By HaseoSora.
+
 ## 0.8.41
 
 - In windows outside the game you can type in search boxes, and quick clicks work.
