@@ -8,6 +8,8 @@ public sealed class LauncherSettings
     [System.Text.Json.Serialization.JsonIgnore]
     public bool Unreadable { get; private set; }
 
+    public const string UnreadableText = "Settings could not be read. Changes are not saved this time.";
+
     public string InstallRoot { get; set; } = "";
     public bool OverlayEnabled { get; set; } = true;
     public bool CloseAfterLaunch { get; set; }
@@ -86,7 +88,7 @@ public sealed class LauncherSettings
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<LauncherSettings>(File.ReadAllText(FilePath)) ?? new LauncherSettings();
+                return JsonSerializer.Deserialize<LauncherSettings>(ReadWithRetry(FilePath)) ?? new LauncherSettings();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -102,6 +104,20 @@ public sealed class LauncherSettings
             catch (UnauthorizedAccessException) { }
         }
         return new LauncherSettings();
+    }
+
+    // A virus scanner or a cloud sync can hold the file for a moment; waits up to a second.
+    private static string ReadWithRetry(string path)
+    {
+        for (var tries = 10; ; tries--)
+            try
+            {
+                return File.ReadAllText(path);
+            }
+            catch (Exception ex) when (tries > 0 && ex is (IOException or UnauthorizedAccessException))
+            {
+                Thread.Sleep(100);
+            }
     }
 
     public void Save()

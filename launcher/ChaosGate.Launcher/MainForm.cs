@@ -1214,7 +1214,10 @@ public sealed class MainForm : Form
 
     private const string UnconfirmedText = "Could not record the update. Close ChaosGate and start it again.";
 
-    private string ReadyText => Settled ? "Ready." : _confirmFailed ? UnconfirmedText : "Play is off because an update was not finished. Open Updates and press Repair.";
+    private string ReadyText => _confirmFailed ? UnconfirmedText
+        : !Settled ? "Play is off because an update was not finished. Open Updates and press Repair."
+        : _settings.Unreadable ? LauncherSettings.UnreadableText
+        : "Ready.";
 
     private void SetButtons()
     {
@@ -1698,6 +1701,8 @@ public sealed class MainForm : Form
 
     private void SaveSettings()
     {
+        if (_settings.Unreadable)
+            SetStatus(LauncherSettings.UnreadableText);
         try { _settings.Save(); }
         catch (Exception ex) { SetStatus("Could not save settings: " + ex.Message); }
     }
