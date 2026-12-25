@@ -55,7 +55,7 @@ struct Allowed {
     Arg arg;
     double min, max;
 };
-// Display-only commands the client's Options menu does not offer.
+// Console commands that only change the picture. The Options menu offers hdr and exposure too.
 constexpr Allowed kAllowed[] = {
     {"hdr", Arg::OnOff, 0, 0},
     {"exposure", Arg::Number, 0.5, 2.0},

@@ -93,7 +93,8 @@ public sealed unsafe partial class GameInfo
     /// <summary>Posts a key press or release to the game window; works without focus.</summary>
     public void PostKey(int virtualKey, bool down) => Native.Api->PostKey((uint)virtualKey, down ? (byte)1 : (byte)0);
 
-    /// <summary>The IME is attached to the game window: the login box or chat input has focus.
+    /// <summary>The IME is attached to the game window: a text field has focus. That is the login box, chat, names, forms,
+    /// the BBS, the shortcut message, the About text and the text fields in Options; not the developer console.
     /// Plugins that synthesize input must hold off while this is true.</summary>
     public bool TextInputOpen => Native.Api->TextInputActive() != 0;
 
