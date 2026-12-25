@@ -1316,13 +1316,16 @@ public sealed class MainForm : Form
                 _inject = waiting = new CancellationTokenSource();
             var startedUtc = DateTime.UtcNow;
             Task<InjectResult>? inject = null;
+            Task<EarlyExit?>? ended = null;
             try
             {
                 if (direct)
                 {
-                    using var game = GameLauncher.StartDirect(install, overlay, autoLogin, official, facts.LoaderOld, envSet);
+                    var game = GameLauncher.StartDirect(install, overlay, autoLogin, official, facts.LoaderOld, envSet);
+                    var pid = game.Id;
+                    ended = WatchStartAsync(game, install, overlay);
                     if (dx12)
-                        inject = GameLauncher.InjectDx12Async(install, game.Id, startedUtc, waiting!.Token);
+                        inject = GameLauncher.InjectDx12Async(install, pid, startedUtc, waiting!.Token);
                 }
                 else
                 {
@@ -1349,9 +1352,11 @@ public sealed class MainForm : Form
                 if (_inject == waiting)
                     _inject = null;
                 Program.Log(result.Log);
+                // The loader only sees that the game is gone; the exit code says more.
+                var early = !result.Ok && ended != null && await Task.WhenAny(ended, Task.Delay(500)) == ended ? await ended : null;
                 if (IsDisposed || waiting!.IsCancellationRequested)
                     return;
-                SetStatus(result.Status);
+                SetStatus(early?.Status ?? result.Status);
                 if (!result.Ok)
                 {
                     UpdateGameLine();
@@ -1382,6 +1387,28 @@ public sealed class MainForm : Form
             }
         }
         UpdateGameLine();
+    }
+
+    // Null when the game still runs or the player closed it. A game started by the official launcher can't be watched.
+    private async Task<EarlyExit?> WatchStartAsync(Process game, GameInstall install, bool overlay)
+    {
+        try
+        {
+            var r = await StartWatch.WaitAsync(game, install.LogsDir, overlay, overlay ? Plugins.LaunchArguments() : "");
+            if (r == null)
+                return null;
+            Program.Log(r.Log);
+            if (IsDisposed || r.Status.Length == 0)
+                return null;
+            SetStatus(r.Status);
+            UpdateGameLine();
+            return r;
+        }
+        catch (Exception ex)
+        {
+            Program.Log("game watch: " + ex.Message);
+            return null;
+        }
     }
 
     private bool StartingLauncherExited()
