@@ -155,6 +155,15 @@ public sealed partial class PluginContext
 
     internal string? RestartReason => Volatile.Read(ref _restartReason);
 
+    private ContentUpdate? _contentUpdate;
+
+    /// <summary>Lists an update of something the plugin installs itself, such as a texture pack, on its card and on the Updates page
+    /// (API level 27, any thread); null clears it. start runs on the render thread when the player presses Update; without it the button is greyed out, for an update that is running.</summary>
+    public void OfferUpdate(string? text, Action? start = null) =>
+        Volatile.Write(ref _contentUpdate, string.IsNullOrWhiteSpace(text) ? null : new ContentUpdate(text.Trim(), start));
+
+    internal ContentUpdate? ContentUpdate => Volatile.Read(ref _contentUpdate);
+
     internal void RaiseWindowMessage(WindowMessage m) => WindowMessage?.Invoke(m);
     internal void RaiseUpdate() => Update?.Invoke();
 
@@ -191,3 +200,5 @@ internal static class Json
         AllowTrailingCommas = true,
     };
 }
+
+internal sealed record ContentUpdate(string Text, Action? Start);

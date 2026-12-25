@@ -457,7 +457,7 @@ internal static unsafe partial class Installer
             {
                 Installed = entries.Count(e => e.Installed != null),
                 All = PluginManager.Entries.Count,
-                Updates = entries.Count(e => e.UpdateAvailable),
+                Updates = entries.Count(e => e.UpdateAvailable || e.Content != null),
                 SkippedTesting = entries.Count(e => e.UpdateAvailable && !PluginManager.MayInstallUnasked(e)),
                 Authors = entries.Select(e => e.Display.Author).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
                 Tags = _stats.Tags.SequenceEqual(tags, StringComparer.Ordinal) ? _stats.Tags : tags,
@@ -587,7 +587,7 @@ internal static unsafe partial class Installer
         {
             var state = (e.Installed != null ? 1 : 0) | (e.Error != null ? 2 : 0) | (PluginManager.HoldOf(e) != null ? 4 : 0)
                         | (e.UpdateAvailable ? 8 : 0) | (e.Loaded ? 16 : 0) | (PluginManager.LoadPending(e) ? 32 : 0)
-                        | (e.RestartText != null ? 64 : 0);
+                        | (e.RestartText != null ? 64 : 0) | (e.Content != null ? 128 : 0);
             var display = e.Display;
             if (n == _cardsState.Length)
                 Array.Resize(ref _cardsState, Math.Max(16, n * 2));
@@ -606,7 +606,7 @@ internal static unsafe partial class Installer
         q = _page switch
         {
             Page.Installed => q.Where(e => e.Installed != null),
-            Page.Updates => q.Where(e => e.UpdateAvailable),
+            Page.Updates => q.Where(e => e.UpdateAvailable || e.Content != null),
             _ => q,
         };
         _cards = Sorted(q.Where(e => Matches(e, tags)), S.Sort).ToList();
@@ -645,7 +645,7 @@ internal static unsafe partial class Installer
     }
 
     private static int StatusRank(PluginEntry e) =>
-        e.Error != null || PluginManager.HoldOf(e) != null ? 0 : e.UpdateAvailable || e.RestartText != null ? 1 : e.Loaded || PluginManager.LoadPending(e) ? 2 : e.Installed != null ? 3 : 4;
+        e.Error != null || PluginManager.HoldOf(e) != null ? 0 : e.UpdateAvailable || e.RestartText != null || e.Content != null ? 1 : e.Loaded || PluginManager.LoadPending(e) ? 2 : e.Installed != null ? 3 : 4;
 
     private static (string Text, Vector4 Color) Status(PluginEntry e) =>
         e.Error != null ? ("ERROR", T.Bad)
@@ -654,7 +654,7 @@ internal static unsafe partial class Installer
         : PluginManager.HoldOf(e) is { } hold ? (hold.Badge, hold.Bad ? T.Bad : T.Warn)
         : e.Installed == null && e.Offer == null && e.Newest is { } n && PluginManager.RevokedBy(n) != null ? ("REVOKED", T.Bad)
         : e.RestartText != null ? ("RESTART", T.Warn)
-        : e.UpdateAvailable ? ("UPDATE", T.Warn)
+        : e.UpdateAvailable || e.Content != null ? ("UPDATE", T.Warn)
         : e.Loaded ? ("ACTIVE", T.Good)
         : PluginManager.LoadPending(e) ? ("LOADING", T.Accent2)
         : e.Installed != null ? ("OFF", T.TextDim)
@@ -764,6 +764,8 @@ internal static unsafe partial class Installer
             Ui.TextColored(T.Warn, $"Version {e.Offer!.Version} available" + (e.OfferIsRemote ? " from GitHub." : e.OfferIsThirdParty ? $" from {e.ThirdParty!.RepoName}." : "."));
         else if (e.UpdateBlocked)
             Ui.TextColored(T.Warn, $"Version {e.Newest!.Version} {PluginManager.NotOffered(e, e.Newest)}.");
+        if (e.Content is { } content)
+            Ui.TextColored(T.Warn, content.Text);
         if (e.Remote is { Verified: false } refused)
             Ui.TextColored(T.Bad, $"Version {refused.Entry.Version} from the plugin list was refused: {refused.Problem}.");
 
@@ -814,6 +816,15 @@ internal static unsafe partial class Installer
                     PluginManager.InstallOffer(e, false);
                 if (Ui.IsItemHovered() && e.Offer is { Changelog.Length: > 0 } offer)
                     ChangesTooltip(NewChanges(offer.Changelog, e.Display.Version));
+            }
+            else if (e.Content is { } own && !e.Busy)
+            {
+                // Stays in place while the update runs, so a second click does not land on Uninstall.
+                Ui.SameLine();
+                Ui.BeginDisabled(own.Start == null);
+                if (Ui.PrimaryButton("Update"))
+                    PluginManager.StartContent(e);
+                Ui.EndDisabled();
             }
             var replacing = PluginManager.IsReplacing(e);
             if (e.NameConflict && !e.Busy)

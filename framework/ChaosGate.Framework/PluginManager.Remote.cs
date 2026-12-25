@@ -380,7 +380,15 @@ internal static partial class PluginManager
             else
                 skipped++;
         }
+        foreach (var e in Entries.Values.Where(e => !e.UpdateAvailable && e.Content?.Start != null).ToList())
+            StartContent(e);
         return skipped;
+    }
+
+    public static void StartContent(PluginEntry e)
+    {
+        try { e.Content?.Start?.Invoke(); }
+        catch (Exception ex) { e.PluginContext?.Log.Error(ex, "update could not start"); }
     }
 
     public static void SetOptIn(PluginEntry e, bool on)
