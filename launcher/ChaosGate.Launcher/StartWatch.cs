@@ -6,7 +6,6 @@ namespace ChaosGate.Launcher;
 /// <summary>Status is empty when the player closed the game; Log holds no path and no text from the game.</summary>
 public sealed record EarlyExit(string Status, string Log);
 
-// Says why a game started from here closed again within its first seconds.
 public static class StartWatch
 {
     public static readonly TimeSpan Window = TimeSpan.FromSeconds(20);
@@ -31,7 +30,7 @@ public static class StartWatch
         }
     }
 
-    // The game exits with 1 after its own message box, with 2 on an unknown or bad option and without a word, with 101 on a panic.
+    // The game exits with 1 after its own message box and a report, with 2 on an unknown or bad option and without a word, with 101 on a panic.
     public static EarlyExit Describe(int code, TimeSpan ran, (string File, string Trigger)? incident, bool overlay, string pluginOptions)
     {
         var log = $"game closed after {ran.TotalSeconds:0} s: exit code {(code is >= 0 and < 0x10000 ? code.ToString() : $"0x{code:X8}")}, trigger {incident?.Trigger ?? "none"}"
@@ -40,8 +39,10 @@ public static class StartWatch
             return new("", log);
         var status = code switch
         {
+            // A game ended by force exits with 1 too.
+            1 when incident == null => "The game closed right after it started.",
             1 => "The game could not start. The message it showed says why.",
-            2 => "The game closed because it did not accept a start option. Start it from the official launcher instead.",
+            2 => "The game closed because it did not accept a start option. Start it from the official launcher.",
             _ => "The game crashed while starting." + (overlay ? " Try again with the overlay off." : ""),
         };
         return new(status + (incident is { } i ? $" Its report is {i.File}, in the Incidents folder under Game logs." : ""), log);
