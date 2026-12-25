@@ -26,9 +26,10 @@ using ViewportFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, co
 using ScissorFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, const D3D12_RECT*);
 using CloseListFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*);
 
-bool IsDxHudViewport(const D3D12_VIEWPORT& v)
+// The HUD render scale (1 to 8) when v is the HUD viewport, 512x448 times that scale; else 0.
+int DxHudScale(const D3D12_VIEWPORT& v)
 {
-    return v.TopLeftX == 0 && v.TopLeftY == 0 && v.Width == 4096 && v.Height == 3584 && v.MinDepth == 0 && v.MaxDepth == 1;
+    return int(8 * hudlayout::HudUnit({v.TopLeftX, v.TopLeftY, v.Width, v.Height, v.MinDepth, v.MaxDepth}, false));
 }
 
 bool WideArmed() { return ultrawide::Enabled() && ultrawide::Armed(ultrawide::Dx); }
@@ -36,8 +37,10 @@ bool WideArmed() { return ultrawide::Enabled() && ultrawide::Armed(ultrawide::Dx
 void STDMETHODCALLTYPE HkUltrawideViewports(ID3D12GraphicsCommandList* list, UINT count, const D3D12_VIEWPORT* viewports)
 {
     const auto original = reinterpret_cast<ViewportFn>(g_ultrawideViewport.orig);
-    if (ultrawide::Enabled() && count && viewports)
-        ultrawide::HudViewport(list, count == 1 && IsDxHudViewport(viewports[0]));
+    if (ultrawide::Enabled() && count && viewports) {
+        const int scale = count == 1 ? DxHudScale(viewports[0]) : 0;
+        ultrawide::HudViewport(list, scale != 0, scale);
+    }
     if (WideArmed()) {
         hudlayout::UltrawideViewportSet(list);
         return original(list, count, viewports);
@@ -85,16 +88,15 @@ void STDMETHODCALLTYPE HkUltrawideScissors(ID3D12GraphicsCommandList* list, UINT
         return original(list, 1, &rect);
     }
     ultrawide::HudScissor hud{};
-    if (!ultrawide::Scissor(ultrawide::Dx, list, r.left, r.top, r.right, r.bottom, hud))
-        hud = {};
+    ultrawide::Scissor(ultrawide::Dx, list, r.left, r.top, r.right, r.bottom, hud);
     // HUD layout moves groups from where ultrawide put them.
     const hudlayout::UltrawideIn uw{hud.setViewport, hud.remap, hud.left, hud.right};
-    if (!hudlayout::OnUltrawideScissor(ultrawide::Dx, list, r.left, r.top, r.right, r.bottom, uw, 0, 3584, moved))
+    if (hud.scale != 8 || !hudlayout::OnUltrawideScissor(ultrawide::Dx, list, r.left, r.top, r.right, r.bottom, uw, 0, 3584, moved))
         moved = {};
     if (moved.setViewport)
         setViewport(moved.viewport);
     else if (hud.setViewport)
-        setViewport({hud.viewportX, 0, 4096, 3584, 0, 1});
+        setViewport({hud.viewportX, 0, 512.f * hud.scale, 448.f * hud.scale, 0, 1});
     D3D12_RECT rect = r;
     if (moved.remap) {
         rect = {moved.left, moved.top, moved.right, moved.bottom};
