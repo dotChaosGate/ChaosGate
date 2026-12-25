@@ -1072,20 +1072,21 @@ public sealed class MainForm : Form
         }
     }
 
-    private const string MissingFilesText = "ChaosGate files are missing, maybe removed by a virus scanner. Unzip ChaosGate again over its folder.";
+    public const string MissingFilesText = "Files are missing. Unzip ChaosGate again over its folder.";
+    private const string MissingFilesTip = "ChaosGate files are missing, maybe removed by a virus scanner. Unzip ChaosGate again over its folder.";
 
     private void UpdateOverlayLine()
     {
         if (!_overlayCheck.Checked)
             _overlayRow.Set("Off", Level.Off);
         else if (!GameLauncher.OverlayFilesPresent)
-            _overlayRow.Set("Overlay files missing in the ChaosGate folder", Level.Bad, MissingFilesText);
+            _overlayRow.Set("Overlay files missing in the ChaosGate folder", Level.Bad, MissingFilesTip);
         else if (!_install.BackendSupportsOverlay)
             _overlayRow.Set("Won't load with this renderer", Level.Warn);
         else if (WineMode.OnMac && !_install.IsDx12)
             _overlayRow.Set("Needs DirectX 12 on Mac", Level.Warn, StartDiagnostics.MacText);
         else if (_install.IsDx12 && !Dx12Loader.Available)
-            _overlayRow.Set("DX12 loader missing in the ChaosGate folder", Level.Bad, MissingFilesText);
+            _overlayRow.Set("DX12 loader missing in the ChaosGate folder", Level.Bad, MissingFilesTip);
         else if (OverlayBlock() is { } block)
             _overlayRow.Set(OverlayOffText(block), Level.Warn);
         else if (_install.IsDx12)
@@ -1345,7 +1346,7 @@ public sealed class MainForm : Form
             {
                 Program.Log(StartDiagnostics.Describe(facts, direct, install.Backend, overlayState, envSet, StartDiagnostics.InheritedLoaderVariables()));
             }
-            SetStatus((note != null ? note + " " : "") + (direct ? "Game started" : "Official launcher started") + (!overlay ? " without the overlay." : warning != null || inject != null ? "." : " with the overlay.")
+            SetStatus((note != null ? note + " " : "") + (missing ? "Started" : direct ? "Game started" : "Official launcher started") + (!overlay ? " without the overlay." : warning != null || inject != null ? "." : " with the overlay.")
                       + (block != null ? " " + OverlayOffText(block) : "") + (missing ? " " + MissingFilesText : "") + (warning != null ? " " + warning : "")
                       + (inject != null ? " Loading the DX12 overlay..." : ""));
             if (block != null)
