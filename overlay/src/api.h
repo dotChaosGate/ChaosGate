@@ -5,10 +5,11 @@
 // Strings are NUL-terminated UTF-8. bool is uint8_t. Colours are RGBA floats in sRGB.
 namespace cg::api {
 
+// One more slot than 0.8.44 (smoothFieldsSet), so an older framework refuses this overlay and the other way round.
 #ifdef CG_EXT
-constexpr uint32_t kApiVersion = 34;
+constexpr uint32_t kApiVersion = 35;
 #else
-constexpr uint32_t kApiVersion = 33;
+constexpr uint32_t kApiVersion = 34;
 #endif
 
 constexpr int32_t kMaxPolyPoints = 1024;
@@ -326,6 +327,9 @@ struct NativeApi {
     // Arms a root on any free slot, by entry hook where the address allows it (memory.h ArmAny). *slot is the slot for
     // rootLatest and rootDisarm; reasons as in rootArmEx.
     uint8_t (*rootArmAny)(int32_t preferred, uint64_t address, int32_t* slot, uint32_t* reason);
+    // Smooth Fields live settings: on/off, taps 2 to 8, softness 0 or 1 to 3. The pipeline hooks are always in, so
+    // this applies at any time.
+    void (*smoothFieldsSet)(uint8_t enabled, int32_t taps, float softness);
 };
 
 // Filled in by the framework's Initialize.

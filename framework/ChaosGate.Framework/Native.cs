@@ -198,6 +198,7 @@ internal unsafe struct NativeApi
     public delegate* unmanaged<NativePanel*, uint, uint> UiPanelsSeen;
     public delegate* unmanaged<NativeHudInfo*, uint, byte> HudLayoutInfo;
     public delegate* unmanaged<int, ulong, int*, uint*, byte> RootArmAny;
+    public delegate* unmanaged<byte, int, float, void> SmoothFieldsSet;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -323,10 +324,11 @@ internal struct Vec4
 
 internal static unsafe class Native
 {
+// One more slot than 0.8.44 (SmoothFieldsSet), as the overlay's api.h.
 #if CHAOSGATE_EXT
-    public const uint ApiVersion = 34;
+    public const uint ApiVersion = 35;
 #else
-    public const uint ApiVersion = 33;
+    public const uint ApiVersion = 34;
 #endif
     public static NativeApi* Api;
     private static string? _clientVersion;

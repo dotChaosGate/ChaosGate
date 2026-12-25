@@ -22,6 +22,7 @@
 #include "renderer.h"
 #include "texswap.h"
 #include "shaderpatch.h"
+#include "smoothfields.h"
 #include "hudlayout.h"
 #include "ink.h"
 #include "light.h"
@@ -49,6 +50,7 @@ template <typename T> void* Key(T handle) { return *reinterpret_cast<void**>(han
     X(CmdSetStencilCompareMask) X(CmdSetStencilWriteMask) X(CmdSetStencilReference) X(CmdClearAttachments) \
     X(CmdExecuteCommands) X(CmdBeginQuery) X(CmdEndQuery) X(CmdWriteTimestamp) \
     X(CmdDraw) X(CmdSetViewport) X(CmdSetScissor) X(CreateShaderModule) \
+    X(DestroyShaderModule) X(CreateGraphicsPipelines) X(DestroyPipeline) \
     X(CreateFence) X(DestroyFence) X(WaitForFences) X(ResetFences) X(CreateSemaphore) X(DestroySemaphore) X(QueueWaitIdle)
 
 #define CG_DECLARE(name) PFN_vk##name name = nullptr;
@@ -350,6 +352,7 @@ VKAPI_ATTR void VKAPI_CALL CG_DestroyDevice(VkDevice device, const VkAllocationC
     if (!d)
         return;
     d->DeviceWaitIdle(device);
+    cg::smoothfields::OnDeviceDestroyed(device, d->DestroyPipeline, d->DestroyShaderModule);
     cg::post::vk::DeviceGone(d);
     cg::overlay::OnDeviceDestroyed(d);
     cg::texswap::OnDestroyDevice(Key(device));
@@ -1153,6 +1156,10 @@ VKAPI_ATTR void VKAPI_CALL CG_CmdBindPipeline(VkCommandBuffer cmd, VkPipelineBin
     auto* d = RecordDevice(Key(cmd));
     if (!d)
         return;
+    // Smooth Fields' twin first, so ultrawide compares, queues and replays the pipeline actually bound.
+    if (point == VK_PIPELINE_BIND_POINT_GRAPHICS && cg::smoothfields::HooksWanted())
+        pipe = cg::smoothfields::ResolvePipeline(d->device, d->CreateShaderModule, d->DestroyShaderModule,
+                                                 d->CreateGraphicsPipelines, pipe);
     if (point == VK_PIPELINE_BIND_POINT_GRAPHICS)
         CurrentBindings(cmd).pipeline = pipe;
     if (auto* o = QueueOp(d, cmd, PendingOp::Pipe, point == VK_PIPELINE_BIND_POINT_GRAPHICS)) {
@@ -1349,6 +1356,41 @@ VKAPI_ATTR void VKAPI_CALL CG_CmdSetScissor(VkCommandBuffer cmd, uint32_t first,
     d->CmdSetScissor(cmd, first, count, rects);
 }
 
+// Smooth Fields: the GS pipeline gets a smoothed twin, bound in its place while Smooth Fields is on.
+VKAPI_ATTR VkResult VKAPI_CALL CG_CreateGraphicsPipelines(VkDevice device, VkPipelineCache cache, uint32_t count,
+                                                          const VkGraphicsPipelineCreateInfo* infos,
+                                                          const VkAllocationCallbacks* alloc, VkPipeline* out)
+{
+    DeviceData* d = FindDevice(Key(device));
+    if (!d || !d->CreateGraphicsPipelines)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    const VkResult r = d->CreateGraphicsPipelines(device, cache, count, infos, alloc, out);
+    if (r == VK_SUCCESS)
+        cg::smoothfields::OnCreateGraphicsPipelines(device, d->CreateShaderModule, d->DestroyShaderModule,
+                                                    d->CreateGraphicsPipelines, count, infos, out);
+    return r;
+}
+
+VKAPI_ATTR void VKAPI_CALL CG_DestroyPipeline(VkDevice device, VkPipeline pipeline, const VkAllocationCallbacks* alloc)
+{
+    DeviceData* d = FindDevice(Key(device));
+    if (!d || !d->DestroyPipeline)
+        return;
+    cg::smoothfields::OnDestroyPipeline(device, d->DestroyPipeline, d->DestroyShaderModule, pipeline);
+    d->DestroyPipeline(device, pipeline, alloc);
+}
+
+// vkCmdBindPipeline: ultrawide's CG_CmdBindPipeline above resolves the twin too (one hook for both).
+
+VKAPI_ATTR void VKAPI_CALL CG_DestroyShaderModule(VkDevice device, VkShaderModule mod, const VkAllocationCallbacks* alloc)
+{
+    DeviceData* d = FindDevice(Key(device));
+    if (!d || !d->DestroyShaderModule)
+        return;
+    cg::smoothfields::OnShaderModuleDestroyed(mod);
+    d->DestroyShaderModule(device, mod, alloc);
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL CG_CreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo* ci,
                                                     const VkAllocationCallbacks* alloc, VkShaderModule* out)
 {
@@ -1382,8 +1424,14 @@ PFN_vkVoidFunction DeviceHook(const char* name)
     CG_HOOK(CreateSwapchainKHR)
     CG_HOOK(DestroySwapchainKHR)
     CG_HOOK(QueuePresentKHR)
-    if (cg::shaderpatch::VkWanted()) {
+    if (cg::shaderpatch::VkWanted() || cg::smoothfields::HooksWanted()) {
         CG_HOOK(CreateShaderModule)
+    }
+    if (cg::smoothfields::HooksWanted()) {
+        CG_HOOK(DestroyShaderModule)
+        CG_HOOK(CreateGraphicsPipelines)
+        CG_HOOK(DestroyPipeline)
+        CG_HOOK(CmdBindPipeline)
     }
     if (cg::ultrawide::Enabled() || cg::hudlayout::Enabled()) {
         if (cg::hudlayout::Enabled() && !strcmp(name, "vkCmdSetScissor"))

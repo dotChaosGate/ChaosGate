@@ -31,8 +31,8 @@ struct Layout {
     bool moved[kMaxGroups];
 };
 
-// Off in this release; overlay.ini [hudlayout] enabled is ignored.
-constexpr bool kAvailable = false;
+// On: plugins with API level 23 can move the HUD.
+constexpr bool kAvailable = true;
 // Readers take a snapshot pointer and use it for one call; a writer fills the next slot. A reader would have to stay
 // inside one call across seven layout changes to see a slot rewritten.
 constexpr uint32_t kSlots = 8;

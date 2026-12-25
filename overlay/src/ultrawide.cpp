@@ -378,7 +378,8 @@ bool PatchWorld(std::vector<uint32_t>& code, FillBounds box)
     Put(out, scale);
     // Insert before the final OpSelect, preserving the existing UV/layer checks.
     constexpr size_t at=std::size(chatBackdropPosition)-15;
-    static_assert(chatBackdropPosition[at]==0x600a9 && chatBackdropPosition[at+3]==0x81);
+    // The chat condition is %154 (0x9a: %129 and the gradient window guards), see ultrawide_chat_spirv.inc.
+    static_assert(chatBackdropPosition[at]==0x600a9 && chatBackdropPosition[at+3]==0x9a);
     out.insert(out.end(),chatBackdropPosition,chatBackdropPosition+at);
     const uint32_t predicate[] = {
         0x500ba, 0x65, first+3, 0x6f, first,
@@ -396,7 +397,8 @@ bool PatchWorld(std::vector<uint32_t>& code, FillBounds box)
         0x500a7, 0x65, first+15, first+12, first+13,
         0x500a6, 0x65, first+16, first+15, first+14,
         0x500a6, 0x65, first+17, first+16, first+7,
-        0x500a7, 0x65, first+8, 0x81, first+17,
+        // The chat condition is %154 (0x9a, the gradient window guards too; see the static_assert above).
+        0x500a7, 0x65, first+8, 0x9a, first+17,
         // Location 2 (id 19) carries vertex colour. Keep neutral and blue
         // chat fills, excluding red and green light sprites with the same UV.
         0x50051, 3, first+24, 19, 0,

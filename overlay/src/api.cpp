@@ -22,6 +22,7 @@
 #include "overlay.h"
 #include "post.h"
 #include "renderer.h"
+#include "smoothfields.h"
 #include "textures.h"
 #include "textures_dx12.h"
 #include "texswap.h"
@@ -852,6 +853,7 @@ const NativeApi kTable = {
     UiPanelsBegin, UiPanelsEnd, UiPanelsSet, UiPanelsSeen,
     HudLayoutInfo,
     memory::ArmAny,
+    [](uint8_t enabled, int32_t taps, float softness) { smoothfields::SetSettings(enabled != 0, taps, softness); },
 };
 
 } // namespace
