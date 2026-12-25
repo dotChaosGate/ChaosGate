@@ -8,7 +8,7 @@ namespace cg::login {
 bool Available();
 
 // Types the saved username, Enter, waits delayMs, then the password and Enter, into hwnd while it stays in front.
-// Refused once the client log shows a town or field load, so a password never lands in chat.
+// Only for the first text input of a session, the login box: a later one is chat.
 bool Start(HWND hwnd, unsigned delayMs, UINT hotkey);
 
 } // namespace cg::login

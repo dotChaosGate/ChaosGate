@@ -84,42 +84,6 @@ bool KeysReleased(UINT hotkey)
     return true;
 }
 
-bool LogShowsLogin(const std::wstring& log);
-
-// The client logs its first town or field load, which only happens after login.
-bool PastLogin()
-{
-    wchar_t exe[MAX_PATH * 2];
-    DWORD n = GetModuleFileNameW(nullptr, exe, (DWORD)(sizeof(exe) / sizeof(exe[0])));
-    std::wstring root(exe, n);
-    for (int up = 0; up < 2; ++up) {
-        size_t cut = root.find_last_of(L'\\');
-        if (cut == std::wstring::npos)
-            return false;
-        root.resize(cut);
-    }
-    return LogShowsLogin(root + L"\\Logs\\Public\\client-" + std::to_wstring(GetCurrentProcessId()) + L".log");
-}
-
-bool LogShowsLogin(const std::wstring& log)
-{
-    HANDLE f = CreateFileW(log.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, 0, nullptr);
-    if (f == INVALID_HANDLE_VALUE)
-        return false;
-    std::string text;
-    char buf[65536];
-    DWORD read = 0;
-    bool found = false;
-    while (!found && text.size() < (16u << 20) && ReadFile(f, buf, sizeof(buf), &read, nullptr) && read > 0) {
-        size_t from = text.size() > 64 ? text.size() - 64 : 0;
-        text.append(buf, read);
-        found = text.find("::fragment_town", from) != std::string::npos || text.find("::fragment_field", from) != std::string::npos;
-    }
-    CloseHandle(f);
-    return found;
-}
-
 bool SendPair(INPUT down)
 {
     INPUT in[2] = {down, down};
@@ -228,12 +192,6 @@ bool Start(HWND hwnd, unsigned delayMs, UINT hotkey)
         return false;
     if (g_busy.exchange(true))
         return false;
-    if (PastLogin()) {
-        g_used = true;
-        g_busy = false;
-        Log("login: refused, the client log shows this session is already logged in");
-        return false;
-    }
     Log("login: typing the saved login");
     std::thread(Run, hwnd, delayMs, hotkey).detach();
     return true;

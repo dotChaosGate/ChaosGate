@@ -163,6 +163,9 @@ void ProbeTextInput()
             ImmReleaseContext(g_hwnd, imc);
     }
     if (on != g_textInput) {
+        // The login box is the client's first text input; any later one is chat or a form.
+        if (g_textInput == 1)
+            g_autoDone = true;
         g_textInput = on;
         g_textInputSince = GetTickCount64();
         Log("text input %s", on ? "on" : "off");
