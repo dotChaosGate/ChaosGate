@@ -13,6 +13,8 @@ public static class LogText
         if (userFolder.Length > 3)
             line = Regex.Replace(line, Regex.Escape(userFolder).Replace(@"\\", @"[\\/]+") + @"(?![^\\/:*?""<>|\s'.,;)\]])", Profile, RegexOptions.IgnoreCase);
         // Short names (C:\Users\LONGNA~1) and other accounts.
-        return Regex.Replace(line, @"\b[A-Z]:[\\/]+Users[\\/]+[^\\/:*?""<>|\r\n]+(?=[\\/])", Profile, RegexOptions.IgnoreCase);
+        line = Regex.Replace(line, @"\b[A-Z]:[\\/]+Users[\\/]+[^\\/:*?""<>|\r\n]+(?=[\\/])", Profile, RegexOptions.IgnoreCase);
+        // Wine and Proton: Z:\home\name, /home/name and /Users/name. These names hold no spaces.
+        return Regex.Replace(line, @"(?:\b[A-Z]:|(?<![\w./\\-]))[\\/]+(?:(?:var[\\/]+)?home|Users)[\\/]+[^\\/:*?""<>|\s',;)\]]+", Profile, RegexOptions.IgnoreCase);
     }
 }
