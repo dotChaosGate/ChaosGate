@@ -1281,7 +1281,7 @@ public sealed class MainForm : Form
         if (wine is { } w)
             Program.Log("wine: Linux Vulkan setup " + (w.Ok ? w.Text : "failed: " + w.Text));
         var facts = StartDiagnostics.Collect(install);
-        var warning = overlay && !dx12 ? StartDiagnostics.Warning(facts) : null;
+        var warning = overlay && !dx12 ? StartDiagnostics.Warning(facts, direct) : null;
         if (wine is { Ok: false } bad)
             warning = "The Linux setup for the overlay failed, so it may not show: " + bad.Text;
         var envSet = new List<string>();

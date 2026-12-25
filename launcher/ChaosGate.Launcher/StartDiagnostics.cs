@@ -7,7 +7,7 @@ namespace ChaosGate.Launcher;
 
 /// <summary>What decides whether the Vulkan loader can load the overlay layer into the client, read before each start.</summary>
 public sealed record StartFacts(bool Elevated, IReadOnlyList<string> RunAsAdmin, bool LoaderFound, string LoaderVersion, bool LoaderLocal,
-                                bool OverlayDll)
+                                bool OverlayDll, bool OnlyLauncherAsAdmin = false)
 {
     public Version? Loader => StartDiagnostics.ParseLoaderVersion(LoaderVersion);
     public bool LoaderOld => StartDiagnostics.LoaderTooOld(Loader);
@@ -64,13 +64,13 @@ public static class StartDiagnostics
 
     public static bool LoaderTooOld(Version? v) => v != null && v < AddLayerPathLoader;
 
-    /// <summary>The status-line warning for a Vulkan start with the overlay on, or null.</summary>
-    public static string? Warning(StartFacts f)
+    /// <summary>The status-line warning for a Vulkan start with the overlay on, or null. direct: without the official launcher.</summary>
+    public static string? Warning(StartFacts f, bool direct = false)
     {
         // Wine reports every process as elevated and ships its own vulkan-1.dll as version 1.0.0.
         if (WineMode.IsWine)
             return null;
-        if (f.Elevated || f.RunAsAdmin.Count > 0)
+        if (f.Elevated || (f.RunAsAdmin.Count > 0 && !(direct && f.OnlyLauncherAsAdmin)))
             return AdminText;
         if (!f.LoaderFound)
             return NoVulkanText;
@@ -106,10 +106,13 @@ public static class StartDiagnostics
         var targets = new List<string>();
         if (install.Client.Length > 0)
             targets.Add(install.Client);
+        var layers = CompatLayers();
+        var clientAsAdmin = RunAsAdminNames(layers, targets).Count > 0;
         if (install.HasOfficialLauncher)
             targets.Add(install.OfficialLauncher);
+        var marked = RunAsAdminNames(layers, targets);
         var (found, version, local) = FindLoader(install.Client);
-        return new StartFacts(IsHighIntegrity(), RunAsAdminNames(CompatLayers(), targets), found, version, local, GameLauncher.OverlayFilesPresent);
+        return new StartFacts(IsHighIntegrity(), marked, found, version, local, GameLauncher.OverlayFilesPresent, marked.Count > 0 && !clientAsAdmin);
     }
 
     // LoadLibrary("vulkan-1.dll") from the client looks in the client's folder before System32.
