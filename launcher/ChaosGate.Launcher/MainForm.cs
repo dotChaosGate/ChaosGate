@@ -152,7 +152,7 @@ public sealed class MainForm : Form
                 var st = _updater.LoadState();
                 _confirmFailed = st.Phase == AppUpdater.Trial && AppReleases.Compare(st.To, LauncherUpdate.Version) == 0;
                 if (_confirmFailed)
-                    updateNote = "Could not record the update. Close ChaosGate and start it again.";
+                    updateNote = UnconfirmedText;
             }
             UpdateAnimation();
             var refreshed = !InstallLocator.LooksValid(_settings.InstallRoot) && await DetectAsync(quiet: true);
@@ -742,7 +742,7 @@ public sealed class MainForm : Form
             return;
         SetBusy(true, "Checking the install...");
         var install = await ReloadInstallAsync();
-        SetBusy(false, install.Problem ?? "Ready.");
+        SetBusy(false, install.Problem ?? ReadyText);
         UpdateAll();
     }
 
@@ -1207,13 +1207,19 @@ public sealed class MainForm : Form
         await RefreshSafetyAsync();
     }
 
+    // An unconfirmed or half-restored update may still move files: no game starts until it is settled.
+    private bool Settled => !_confirmFailed && LauncherUpdate.RecoveryError == null && !_needsRepair;
+
+    private const string UnconfirmedText = "Could not record the update. Close ChaosGate and start it again.";
+
+    private string ReadyText => Settled ? "Ready." : _confirmFailed ? UnconfirmedText : "Play is off because an update was not finished. Open Updates and press Repair.";
+
     private void SetButtons()
     {
         var idle = !_busy && !_running && !_starting;
         var ready = _install.HasOfficialLauncher;
         _browseButton.Enabled = _detectButton.Enabled = !_busy;
-        // An unconfirmed or half-restored update may still move files: no game starts until it is settled.
-        var settled = !_confirmFailed && LauncherUpdate.RecoveryError == null && !_needsRepair;
+        var settled = Settled;
         _playButton.Enabled = idle && ready && settled;
         _playButton.Text = _running ? "IN GAME" : _starting ? "STARTING" : "PLAY";
         _officialButton.Enabled = idle && ready && settled;

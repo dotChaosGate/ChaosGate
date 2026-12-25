@@ -94,7 +94,8 @@ internal sealed class AppUpdater
             DisabledReason = "Updates are off in this build.";
         else if (keys.Count == 0)
             DisabledReason = "This build has no update key.";
-        else if (!HomeDir.Equals(Path.Combine(AppDir, "data"), StringComparison.OrdinalIgnoreCase) || !CanWrite(AppDir))
+        else if (!HomeDir.Equals(Path.Combine(AppDir, "data"), StringComparison.OrdinalIgnoreCase) || !CanWrite(AppDir)
+                 || (Directory.Exists(HomeDir) && !CanWrite(HomeDir)))
             DisabledReason = "ChaosGate's folder is read-only. Update it by hand.";
     }
 
@@ -921,7 +922,17 @@ internal sealed class AppUpdater
     /// Throws when the files could not be put back; updating stays blocked until a later call succeeds.</summary>
     public bool RecoverAtStartup()
     {
-        using var held = Lock(TimeSpan.FromSeconds(30));
+        FileStream gate;
+        try
+        {
+            gate = Lock(TimeSpan.FromSeconds(30));
+        }
+        catch (UnauthorizedAccessException) when (!Unfinished(LoadState().Phase))
+        {
+            // A read-only folder with a finished update: nothing to put back.
+            return false;
+        }
+        using var held = gate;
         DeleteDir(StagingDir);
         CleanFailed();
         try
