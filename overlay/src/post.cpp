@@ -11,6 +11,7 @@
 #include "crt.h"
 #include "log.h"
 #include "post_preset.h"
+#include "ultrawide.h"
 
 namespace cg::post {
 namespace {
@@ -176,8 +177,11 @@ void Build(const FrameFacts& f)
     // While a preset is prepared the backend runs to build it, and leaves the frame alone.
     if ((g_status != kStatusRunning && g_status != kStatusPreparing) || f.width == 0 || f.height == 0)
         return;
-    float x, y, w, h;
-    crt::Picture(g_aspect, (float)f.width, (float)f.height, &x, &y, &w, &h);
+    // Fragment Ultrawide fills the window and shows 1 / k times the canvas width.
+    float x, y, w, h, k = 1;
+    double hudOffset = 0;
+    const bool wide = ultrawide::HudGeometry(f.dx12 ? ultrawide::Dx : ultrawide::Vk, k, hudOffset);
+    crt::Picture(wide ? 2 : g_aspect, (float)f.width, (float)f.height, &x, &y, &w, &h);
     if (w < 8.0f || h < 8.0f)
         return;
     g_plan.sx = x;
@@ -195,10 +199,10 @@ void Build(const FrameFacts& f)
         x = x0;
         y = y0;
         if (g_req.resolution == 0) {
-            g_plan.gridW = 512;
+            g_plan.gridW = (uint32_t)std::lround(512 / k);
             g_plan.gridH = 448;
         } else if (g_req.resolution == 1) {
-            g_plan.gridW = 1024;
+            g_plan.gridW = (uint32_t)std::lround(1024 / k);
             g_plan.gridH = 896;
         } else {
             g_plan.gridW = (uint32_t)w;

@@ -21,6 +21,7 @@
 #include "memory.h"
 #include "overlay.h"
 #include "post.h"
+#include "renderer.h"
 #include "textures.h"
 #include "textures_dx12.h"
 #include "texswap.h"
@@ -636,7 +637,10 @@ uint8_t CrtState_(CrtState* out, uint32_t size)
     a.saturation = s.saturation;
     memcpy(a.controls, s.controls, sizeof(a.controls));
     const ImVec2 d = ImGui::GetIO().DisplaySize;
-    crt::Picture(s.aspect, d.x, d.y, &a.picturePos.x, &a.picturePos.y, &a.pictureSize.x, &a.pictureSize.y);
+    float k = 1;
+    double hudOffset = 0;
+    const bool wide = ultrawide::HudGeometry(renderer::Active() == renderer::Dx12 ? ultrawide::Dx : ultrawide::Vk, k, hudOffset);
+    crt::Picture(wide ? 2 : s.aspect, d.x, d.y, &a.picturePos.x, &a.picturePos.y, &a.pictureSize.x, &a.pictureSize.y);
     memcpy(out, &a, size < sizeof(a) ? size : sizeof(a));
     return s.available;
 }
