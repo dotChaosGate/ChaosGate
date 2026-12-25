@@ -91,7 +91,8 @@ internal static partial class PluginManager
 
     // Held at scale 1 from every start, so a plugin installed mid-session can still change a texture the game uploads once.
     // 256x256 exact 07a96b822b7f00c6: menu window atlas xwindo00 of client 0.1.720a.
-    private static readonly string[] DefaultKeys = { "256x256 exact 07a96b822b7f00c6 x1" };
+    // 128x512 exact 7136c2d4ad13066a: item icon page.
+    private static readonly string[] DefaultKeys = { "256x256 exact 07a96b822b7f00c6 x1", "128x512 exact 7136c2d4ad13066a x1" };
 
     // overlay.ini promote= value: each key once with its largest scale, from installed plugins ChaosGate accepts, plus DefaultKeys.
     private static string? PromoteValue(bool withDefaults = true)
