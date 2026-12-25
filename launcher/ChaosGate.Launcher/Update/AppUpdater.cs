@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 
 namespace ChaosGate;
 
@@ -67,7 +68,7 @@ internal sealed class AppUpdater
     public int FailAfterMoves { get; set; } = -1;
     public bool CrashOnFailure { get; set; }
     public int FailAfterRestoreMoves { get; set; } = -1;
-    public static int PlainSwaps;
+    public static int PlainSwaps, TwoRenames;
     public static bool NoLinks { get; set; }
     public Action? BeforeTrialKill { get; set; }
 #endif
@@ -769,15 +770,38 @@ internal sealed class AppUpdater
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                // A loaded dll is only replaced by a POSIX rename (NTFS, from Windows 10 1709).
+                if (RenameOver(from, to))
+                    return true;
                 TryDelete(keep);
             }
         }
-        // A loaded dll can only be renamed; ReplaceFile does both renames in one call.
+        // Two renames in one call: a stop between them leaves "to" missing.
         if (!ReplaceFileW(to, from, keep, ReplaceIgnoreMergeErrors | ReplaceIgnoreAclErrors, IntPtr.Zero, IntPtr.Zero))
             return false;
+#if CHAOSGATE_TEST
+        TwoRenames++;
+#endif
         // ReplaceFile also carries the old file's download mark over.
         TryDelete(to + ":Zone.Identifier");
         return true;
+    }
+
+    private static bool RenameOver(string from, string to)
+    {
+        const uint delete = 0x10000, synchronize = 0x100000, openExisting = 3;
+        const int fileRenameInfoEx = 22, replaceIfExists = 1, posixSemantics = 2;
+        using var file = CreateFileW(from, delete | synchronize, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, openExisting, 0, IntPtr.Zero);
+        if (file.IsInvalid)
+            return false;
+        // FILE_RENAME_INFO: flags, root handle, name length in bytes, name.
+        var name = System.Text.Encoding.Unicode.GetBytes(Path.GetFullPath(to));
+        var lengthAt = IntPtr.Size * 2;
+        var info = new byte[lengthAt + 4 + name.Length + 2];
+        BitConverter.TryWriteBytes(info, replaceIfExists | posixSemantics);
+        BitConverter.TryWriteBytes(info.AsSpan(lengthAt), name.Length);
+        name.CopyTo(info, lengthAt + 4);
+        return SetFileInformationByHandle(file, fileRenameInfoEx, info, info.Length);
     }
 
     // Renames can reach the disk before the contents do; after a power loss such a file is empty.
@@ -797,6 +821,12 @@ internal sealed class AppUpdater
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CreateHardLinkW(string name, string existing, IntPtr security);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string name, uint access, FileShare share, IntPtr security, uint creation, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle file, int infoClass, byte[] info, int size);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool ReplaceFileW(string replaced, string replacement, string backup, uint flags, IntPtr exclude, IntPtr reserved);
