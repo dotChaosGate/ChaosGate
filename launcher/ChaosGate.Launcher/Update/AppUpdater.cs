@@ -68,6 +68,7 @@ internal sealed class AppUpdater
     public bool CrashOnFailure { get; set; }
     public int FailAfterRestoreMoves { get; set; } = -1;
     public static int PlainSwaps;
+    public static bool NoLinks { get; set; }
     public Action? BeforeTrialKill { get; set; }
 #endif
 
@@ -592,7 +593,7 @@ internal sealed class AppUpdater
                 Move(Full(rel), Path.Combine(PreviousDir, rel), ref count);
             foreach (var f in r.Files.Where(f => StartRank(f.Path) < 0))
                 Move(Path.Combine(staging, f.Path), Full(f.Path), ref count);
-            // Each start file is replaced in one step, so a stop at any point leaves a launcher that starts.
+            // Each start file is swapped, not moved out first, so a stop between two moves leaves a launcher that starts.
             foreach (var f in r.Files.Where(f => StartRank(f.Path) >= 0).OrderBy(f => StartRank(f.Path)))
                 if (moves.Contains(f.Path, StringComparer.OrdinalIgnoreCase))
                     Move(Path.Combine(staging, f.Path), Full(f.Path), ref count, Path.Combine(PreviousDir, f.Path));
@@ -706,28 +707,58 @@ internal sealed class AppUpdater
         count++;
     }
 
-    // Puts "from" in place of "to", which goes to "keep", without a moment where "to" is missing.
+    // Puts "from" in place of "to", which goes to "keep". When it throws, the old "to" is in place.
     private static void SwapRetry(string from, string to, string keep)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(keep)!);
-        for (var attempt = 0; attempt < 3 && File.Exists(to); attempt++)
+        for (var attempt = 0; ; attempt++)
         {
-            if (attempt > 0)
-                Thread.Sleep(150 * attempt);
+            Thread.Sleep(150 * attempt);
             if (Swap(from, to, keep))
                 return;
-        }
-        // Drives without hard links, or a file another program holds.
+            PutBack(keep, to);
+            if (attempt < 2)
+                continue;
+            // Drives without hard links need two moves. A rename to its own name fails while another program holds the file.
+            try
+            {
+                File.Move(from, from, overwrite: true);
+                File.Move(to, keep, overwrite: true);
+                File.Move(from, to);
 #if CHAOSGATE_TEST
-        PlainSwaps++;
+                PlainSwaps++;
 #endif
-        if (File.Exists(to))
-            MoveRetry(to, keep);
-        MoveRetry(from, to);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                PutBack(keep, to);
+                if (attempt >= 6)
+                    throw;
+            }
+        }
+    }
+
+    private static void PutBack(string keep, string to)
+    {
+        if (File.Exists(to) || !File.Exists(keep))
+            return;
+        try
+        {
+            MoveRetry(keep, to);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            File.Copy(keep, to);
+        }
     }
 
     private static bool Swap(string from, string to, string keep)
     {
+#if CHAOSGATE_TEST
+        if (NoLinks)
+            return false;
+#endif
         // Windows refuses to overwrite a running exe unless the file has a second name.
         if (CreateHardLinkW(keep, to, IntPtr.Zero))
         {
