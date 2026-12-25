@@ -167,6 +167,8 @@ public sealed class MainForm : Form
                 SetStatus("Pick the folder with Epitaph Launcher.exe.");
             else if (updateNote != null)
                 SetStatus(updateNote);
+            else if (LauncherSettings.HomeMoved)
+                SetStatus("ChaosGate can't write to its own folder, so it now uses your Windows user folder. Save your login and add your plugins again.");
             if (!_settings.NoticeSeen)
             {
                 _settings.NoticeSeen = true;
@@ -527,10 +529,10 @@ public sealed class MainForm : Form
         else
         {
             Directory.CreateDirectory(LauncherSettings.HomeDir);
-            WritePrivateProfileStringW("overlay", "toggle_key", $"0x{vk:X2}", OverlayIni);
+            var saved = WritePrivateProfileStringW("overlay", "toggle_key", $"0x{vk:X2}", OverlayIni);
             EndKeyCapture();
             UpdateOverlayLine();
-            SetStatus($"Menu key set to {KeyName(vk)}." + (_running ? " It applies from the next game start." : ""));
+            SetStatus(!saved ? "The menu key could not be saved." : $"Menu key set to {KeyName(vk)}." + (_running ? " It applies from the next game start." : ""));
         }
         return true;
     }

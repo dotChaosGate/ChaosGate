@@ -19,20 +19,66 @@ public sealed class LauncherSettings
     public int? WindowY { get; set; }
 
     public static string AppDir => AppContext.BaseDirectory;
-    public static string HomeDir { get; } = ResolveHome();
+    public static string HomeDir { get; } = HomeFor(AppDir, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChaosGate"), out _homeMoved);
+    private static readonly bool _homeMoved;
+
+    /// <summary>The first start that uses the user folder because the data folder next to the exe is read-only.</summary>
+    public static bool HomeMoved => _homeMoved;
     public static string OverlayDir => Path.Combine(AppDir, "overlay");
     public static string LogDir => Path.Combine(HomeDir, "logs");
     private static string FilePath => Path.Combine(HomeDir, "launcher.json");
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
-    // Portable unless the exe folder is read-only, e.g. under Program Files.
-    private static string ResolveHome()
+    /// <summary>Portable unless the folder is read-only, e.g. under Program Files.</summary>
+    public static string HomeFor(string appDir, string userDir, out bool moved)
     {
-        var portable = Path.Combine(AppDir, "data");
-        if (Directory.Exists(portable) || AppUpdater.CanWrite(AppDir))
+        moved = false;
+        var portable = Path.Combine(appDir, "data");
+        if (!Directory.Exists(portable))
+            return AppUpdater.CanWrite(appDir) ? portable : userDir;
+        // In the game's folder "data" is the game's own; ChaosGate stops there and writes nothing.
+        if (InstallLocator.IsGameFolder(appDir) || !WriteRefused(portable))
             return portable;
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChaosGate");
+        try
+        {
+            moved = !File.Exists(Path.Combine(userDir, "launcher.json"));
+            if (moved)
+            {
+                Directory.CreateDirectory(userDir);
+                foreach (var name in new[] { "overlay.ini", "launcher.json" })
+                    if (File.Exists(Path.Combine(portable, name)))
+                        File.Copy(Path.Combine(portable, name), Path.Combine(userDir, name), overwrite: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+        return userDir;
+    }
+
+    // Only a refusal counts: a full disk or a busy scanner must not send the settings to another folder.
+    private static bool WriteRefused(string dir)
+    {
+        const int writeProtected = unchecked((int)0x80070013);
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                using var f = new FileStream(Path.Combine(dir, ".write-test-" + Guid.NewGuid().ToString("N")[..8]), FileMode.CreateNew, FileAccess.Write,
+                    FileShare.Read | FileShare.Delete, 1, FileOptions.DeleteOnClose);
+                return false;
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException || ex.HResult == writeProtected)
+            {
+                Thread.Sleep(50);
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static LauncherSettings Load()
