@@ -410,7 +410,8 @@ constexpr uint32_t kTextRva = 0x376A00B;
 struct Places {
     uint32_t light, lightCall, lightMany, lightManyCall, converted, build, same, sameCall, bake, look;
 };
-// Each must match once in the client. at: where 0.1.825a has it, looked at first. skip: from the pattern's start to the place.
+// at: where 0.1.825a has it, looked at first. Elsewhere the pattern must match once, and the calls between the places are checked.
+// No id: nothing but the pattern tells the place, so it is not searched for. skip: from the pattern's start to the place.
 struct Site {
     uint32_t Places::*place;
     const char* id;
@@ -418,21 +419,21 @@ struct Site {
     const char* pattern;
 };
 constexpr Site kSites[] = {
+    {&Places::converted, nullptr, 0xB577E8, 0, "48 83 FF FD 48 8B 9D F0 00 00 00"},
+    {&Places::build, nullptr, 0xFD4A20, 0,
+     "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 28 01 00 00 44 0F 29 BC 24 10 01 00 00 44 0F 29 B4 24 00 01 00 00 "
+     "44 0F 29 AC 24 F0 00 00 00 44 0F 29 A4 24 E0 00 00 00 66 44 0F 7F 9C 24 D0 00 00 00"},
+    {&Places::bake, nullptr, 0xB1410, 0,
+     "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC C8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 40 FE FF FF FF 4C 89 CF 48 89 CE"},
+    {&Places::look, nullptr, 0x186BA0, 0, "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC E8 00 00 00 4C 89 C6"},
     {&Places::light, "cg.toon.light", 0xB57BD0, 0,
      "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC E8 00 00 00 48 8D AC 24 80 00 00 00 44 0F 29 6D 50"},
     {&Places::lightCall, "cg.toon.light.call", 0xB2FB48, 0, "E8 ?? ?? ?? ?? 90 0F 10 85 60 03 00 00 0F 29 85 80 02 00 00"},
     {&Places::lightMany, "cg.toon.lightmany", 0xB1B480, 0, "49 89 D0 48 8B 42 30 31 D2"},
     {&Places::lightManyCall, "cg.toon.lightmany.call", 0xB2FA61, 0, "E8 ?? ?? ?? ?? 90 0F 10 85 50 01 00 00 0F 29 85 80 02 00 00"},
-    {&Places::converted, "cg.toon.converted", 0xB577E8, 0, "48 83 FF FD 48 8B 9D F0 00 00 00"},
-    {&Places::build, "cg.toon.build", 0xFD4A20, 0,
-     "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 28 01 00 00 44 0F 29 BC 24 10 01 00 00 44 0F 29 B4 24 00 01 00 00 "
-     "44 0F 29 AC 24 F0 00 00 00 44 0F 29 A4 24 E0 00 00 00 66 44 0F 7F 9C 24 D0 00 00 00"},
     {&Places::same, "cg.toon.same", 0xB0BC60, 0, "56 57 48 83 EC 28 0F B6 41 54"},
     {&Places::sameCall, "cg.toon.same.call", 0xAFDEC9, 14,
      "48 8D ?? A0 00 00 00 48 8D ?? A0 00 00 00 E8 ?? ?? ?? ?? 84 C0 0F 84 ?? ?? ?? ?? 0F B6"},
-    {&Places::bake, "cg.toon.bake", 0xB1410, 0,
-     "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC C8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 40 FE FF FF FF 4C 89 CF 48 89 CE"},
-    {&Places::look, "cg.toon.look", 0x186BA0, 0, "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC E8 00 00 00 4C 89 C6"},
 };
 // The start of the function that picks a model's lights.
 constexpr uint8_t kBuildCode[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x28, 0x01};
@@ -869,7 +870,7 @@ void Install(bool vulkan)
         g_state = kNoMatch;
         return;
     }
-    // After the text: on DX12 the client is already running and a search takes long. Unhooked, the new text draws as before.
+    // After the text: on DX12 the client is already running and a search takes long. Unhooked, the new text draws the game's own picture.
     if (!Hook(uint64_t(image), why)) {
         write(stock);
         Log("toon: off, %s", why.c_str());

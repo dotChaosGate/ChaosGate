@@ -1424,7 +1424,7 @@ uint64_t ResolveNear(const char* id, const char* pattern, uint32_t rva)
     if (!LoadModuleFacts() || !ParsePattern(pattern, pat))
         return 0;
     const uint64_t at = VerifyAt(pat, rva);
-    return at ? at : Resolve(id, pattern);
+    return at || !id ? at : Resolve(id, pattern);
 }
 
 uint32_t Read(uint64_t addr, void* out, uint32_t len)
