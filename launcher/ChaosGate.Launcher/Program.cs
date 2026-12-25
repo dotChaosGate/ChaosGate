@@ -74,7 +74,7 @@ static class Program
         catch (Exception ex)
         {
             Log("update recovery: " + ex);
-            LauncherUpdate.RecoveryError = ex.Message;
+            LauncherUpdate.SetRecoveryError(ex);
         }
 
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);

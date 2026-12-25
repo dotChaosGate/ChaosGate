@@ -165,7 +165,7 @@ public sealed class MainForm : Form
                 var st = _updater.LoadState();
                 _confirmFailed = st.Phase == AppUpdater.Trial && AppReleases.Compare(st.To, LauncherUpdate.Version) == 0;
                 if (_confirmFailed)
-                    updateNote = UnconfirmedText;
+                    updateNote = ReadyText;
             }
             UpdateAnimation();
             var refreshed = !InstallLocator.LooksValid(_settings.InstallRoot) && await DetectAsync(quiet: true);
@@ -1231,8 +1231,11 @@ public sealed class MainForm : Form
 
     private const string UnconfirmedText = "Could not record the update. Close ChaosGate and start it again.";
 
-    private string ReadyText => _confirmFailed ? UnconfirmedText
-        : !Settled ? "Play is off because an update was not finished. Open Updates and press Repair."
+    public const string RepairText = "Play is off because an update was not finished. Open Updates and press Repair.";
+    public const string AdminRepairText = "An update was not finished, so Play is off. Close ChaosGate and start it once as administrator.";
+
+    private string ReadyText => LauncherUpdate.NeedsAdmin ? AdminRepairText : _confirmFailed ? UnconfirmedText
+        : !Settled ? RepairText
         : _settings.Unreadable ? LauncherSettings.UnreadableText
         : "Ready.";
 
@@ -1461,7 +1464,7 @@ public sealed class MainForm : Form
         {
             _applyUpdateButton.Visible = _updateNotesButton.Visible = _goBackButton.Visible = false;
             PlaceUpdateToggles(true);
-            _updateLabel.Text = "An update was not finished" + (LauncherUpdate.RecoveryError is { } why ? ": " + why : ".");
+            _updateLabel.Text = LauncherUpdate.NeedsAdmin ? AdminRepairText : "An update was not finished" + (LauncherUpdate.RecoveryError is { } why ? ": " + why : ".");
             _updateLabel.ForeColor = T.Warn;
             SetButtons();
             return;
@@ -1715,13 +1718,13 @@ public sealed class MainForm : Form
         try
         {
             restart = await Task.Run(_updater.RecoverAtStartup);
-            LauncherUpdate.RecoveryError = null;
+            LauncherUpdate.SetRecoveryError(null);
         }
         catch (Exception ex)
         {
             Program.Log("repair: " + ex);
-            LauncherUpdate.RecoveryError = ex.Message;
-            SetBusy(false, "Repair failed: " + ex.Message);
+            LauncherUpdate.SetRecoveryError(ex);
+            SetBusy(false, LauncherUpdate.NeedsAdmin ? AdminRepairText : "Repair failed: " + ex.Message);
             UpdateUpdateRow();
             return;
         }

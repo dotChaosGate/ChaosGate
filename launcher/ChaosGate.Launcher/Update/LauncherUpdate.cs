@@ -10,7 +10,16 @@ internal static class LauncherUpdate
     public const string RestoredAgainArg = "--restored-again";
 
     // Set when start-up recovery could not put the files back; updating stays blocked until Repair succeeds.
-    public static string? RecoveryError { get; set; }
+    public static string? RecoveryError { get; private set; }
+
+    // Windows refused the files to this start; one as administrator puts them back by itself.
+    public static bool NeedsAdmin { get; private set; }
+
+    public static void SetRecoveryError(Exception? ex)
+    {
+        RecoveryError = ex?.Message;
+        NeedsAdmin = (ex is UnauthorizedAccessException || ex?.InnerException is UnauthorizedAccessException) && !Environment.IsPrivilegedProcess;
+    }
 
     public static string Version { get; } = AppReleases.VersionText(typeof(LauncherUpdate).Assembly.GetName().Version);
 
