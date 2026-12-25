@@ -64,7 +64,8 @@ std::atomic<bool> g_diagnostics{false};
 
 bool g_styleLinear = false;
 DWORD g_windowThread = 0;
-int g_textInput = -1;
+std::atomic<int> g_textInput{-1};
+std::atomic<bool> g_loginBoxLeft{false};
 bool g_autoLogin = false;
 bool g_viewports = false;
 VkFormat g_viewportFormat = VK_FORMAT_UNDEFINED;
@@ -76,6 +77,8 @@ uint64_t g_managedUs = 0;
 std::atomic<bool> g_userTyped{false};
 ULONGLONG g_textInputSince = 0;
 constexpr ULONGLONG kAutoLoginSettleMs = 1000;
+// The login box is there 2 to 3 s after the process starts. A login by hand, the way to the town and chat take longer than this.
+constexpr LONGLONG kLoginBoxMs = 15000;
 
 // Wine reports no IME, so winit never attaches or detaches one and Wine's ImmGetContext always returns a context.
 // There the client is told an IME exists and its calls are recorded, not passed on: -1 until it makes one, then 0 or 1.
@@ -150,6 +153,25 @@ void HookImeUnderWine()
         Log("text input: Wine%s, following the client's IME calls (%d+%d imports)", g_imeReal ? " with an IME" : "", assoc, metrics);
 }
 
+// Also true when the age is not known.
+bool PastLoginBox()
+{
+    FILETIME created, exited, kernel, user, now;
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user))
+        return true;
+    GetSystemTimeAsFileTime(&now);
+    const auto ms = [](const FILETIME& t) { return LONGLONG((ULONGLONG(t.dwHighDateTime) << 32 | t.dwLowDateTime) / 10000); };
+    const LONGLONG age = ms(now) - ms(created);
+    return age < 0 || age > kLoginBoxMs;
+}
+
+void StopAutoLogin(const char* why)
+{
+    if (g_autoLogin && !g_autoDone)
+        Log("auto login: skipped, %s", why);
+    g_autoDone = true;
+}
+
 // winit leaves IME detached from the window until the game asks for text input.
 void ProbeTextInput()
 {
@@ -164,11 +186,17 @@ void ProbeTextInput()
     }
     if (on != g_textInput) {
         // The login box is the client's first text input; any later one is chat or a form.
-        if (g_textInput == 1)
-            g_autoDone = true;
+        const bool left = g_textInput == 1;
+        if (left)
+            g_loginBoxLeft = true;
         g_textInput = on;
         g_textInputSince = GetTickCount64();
         Log("text input %s", on ? "on" : "off");
+        if (left)
+            StopAutoLogin("the login box closed");
+        // An overlay that starts late may first see chat.
+        else if (on && PastLoginBox())
+            StopAutoLogin("text input came on too long after the game started");
     }
 }
 
@@ -806,7 +834,7 @@ void DrawUi(const FrameInfo& t)
                 row("Vulkan", "device %u.%u.%u, instance %u.%u", VK_API_VERSION_MAJOR(stats.deviceApi),
                     VK_API_VERSION_MINOR(stats.deviceApi), VK_API_VERSION_PATCH(stats.deviceApi),
                     VK_API_VERSION_MAJOR(t.apiVersion), VK_API_VERSION_MINOR(t.apiVersion));
-            row("Text input", "%s", g_textInput < 0 ? "unknown (renders off the window thread)" : g_textInput ? "on" : "off");
+            row("Text input", "%s", TextInput() < 0 ? "unknown (renders off the window thread)" : TextInput() ? "on" : "off");
             row("Plugin host", "%s", host::Status());
             row("Game version", "%s", g_clientVersion.empty() ? "?" : g_clientVersion.c_str());
             row("Base address", "%p", (void*)GetModuleHandleW(nullptr));
@@ -1202,6 +1230,7 @@ void SetDiagnosticsOpen(bool open) { g_diagnostics = open; }
 bool StyleLinear() { return g_styleLinear; }
 ImFont* Font(int index) { return index >= 0 && index < 3 && g_fonts[index] ? g_fonts[index] : g_fonts[0]; }
 int TextInput() { return g_textInput; }
+bool AtLoginBox() { return g_textInput == 1 && !g_loginBoxLeft; }
 unsigned ToggleKey() { return g_toggleKey; }
 void SetToggleKey(unsigned vk)
 {

@@ -8,7 +8,7 @@ namespace cg::login {
 bool Available();
 
 // Types the saved username, Enter, waits delayMs, then the password and Enter, into hwnd while it stays in front.
-// Only for the first text input of a session, the login box: a later one is chat.
+// The caller makes sure it is the login box. Stops when text input goes off.
 bool Start(HWND hwnd, unsigned delayMs, UINT hotkey);
 
 } // namespace cg::login

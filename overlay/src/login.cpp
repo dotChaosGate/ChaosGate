@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "log.h"
+#include "overlay.h"
 
 namespace cg::login {
 namespace {
@@ -93,28 +94,37 @@ bool SendPair(INPUT down)
     return ok;
 }
 
-// One character per gap so a game that reads one text event per frame misses nothing.
-bool Type(HWND hwnd, const std::wstring& text)
+// Why nothing more may be typed, or null. After the login box, text input is chat, which other players read.
+const char* Refused(HWND hwnd)
 {
+    if (GetForegroundWindow() != hwnd)
+        return "the game window was not in front";
+    return overlay::AtLoginBox() ? nullptr : "the login box closed";
+}
+
+// One character per gap so a game that reads one text event per frame misses nothing. Returns why it stopped, or null.
+const char* Type(HWND hwnd, const std::wstring& text)
+{
+    static constexpr char kNotSent[] = "Windows did not take the input";
     for (wchar_t c : text) {
-        if (GetForegroundWindow() != hwnd)
-            return false;
+        if (const char* why = Refused(hwnd))
+            return why;
         INPUT k{};
         k.type = INPUT_KEYBOARD;
         k.ki.wScan = c;
         k.ki.dwFlags = KEYEVENTF_UNICODE;
         if (!SendPair(k))
-            return false;
+            return kNotSent;
         Sleep(kCharGapMs);
     }
-    if (GetForegroundWindow() != hwnd)
-        return false;
+    if (const char* why = Refused(hwnd))
+        return why;
     Sleep(100);
     INPUT enter{};
     enter.type = INPUT_KEYBOARD;
     enter.ki.wVk = VK_RETURN;
     enter.ki.wScan = (WORD)MapVirtualKeyW(VK_RETURN, MAPVK_VK_TO_VSC);
-    return SendPair(enter);
+    return SendPair(enter) ? nullptr : kNotSent;
 }
 
 // Same set as .NET char.IsWhiteSpace, so this matches the launcher's TrimEnd().
@@ -150,14 +160,17 @@ void Run(HWND hwnd, unsigned delayMs, UINT hotkey)
             Log("login: stopped, keys were still held");
         } else {
             Sleep(150);
-            bool ok = Type(hwnd, user);
-            if (ok) {
+            const char* why = Type(hwnd, user);
+            if (!why) {
                 Sleep(delayMs);
-                ok = Type(hwnd, pass);
+                why = Type(hwnd, pass);
             }
-            Log(ok ? "login: typed" : "login: stopped, the game window was not in front");
-            if (ok)
+            if (why) {
+                Log("login: stopped, %s", why);
+            } else {
+                Log("login: typed");
                 g_used = true;
+            }
         }
     }
     Wipe(user);
@@ -170,8 +183,12 @@ void Run(HWND hwnd, unsigned delayMs, UINT hotkey)
 bool Available()
 {
     WIN32_FILE_ATTRIBUTE_DATA a{};
-    if (g_used || !GetFileAttributesExW(FilePath().c_str(), GetFileExInfoStandard, &a))
+    if (g_used)
         return false;
+    if (!GetFileAttributesExW(FilePath().c_str(), GetFileExInfoStandard, &a)) {
+        Log("login: not typed, no login is saved");
+        return false;
+    }
     const ULONGLONG stamp = ((ULONGLONG)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
     std::lock_guard<std::mutex> lock(g_checkLock);
     if (stamp != g_checkedStamp) {
