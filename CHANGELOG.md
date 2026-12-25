@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 0.8.42
 
 - Inkwell and Fragment Ultrawide work together on Vulkan. By HaseoSora.
 
