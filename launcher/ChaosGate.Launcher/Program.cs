@@ -173,6 +173,7 @@ static class Program
                 if (File.Exists(path) && new FileInfo(path).Length > 1024 * 1024)
                     File.Move(path, Path.Combine(LauncherSettings.LogDir, "launcher.old.log"), overwrite: true);
             }
+            line = LogText.HideUser(line, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
             var bytes = System.Text.Encoding.UTF8.GetBytes($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {line}{Environment.NewLine}");
             // An update runs the old and the new launcher at once, and both write here.
             for (var tries = 25; ; tries--)
