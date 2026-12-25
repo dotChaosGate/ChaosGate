@@ -50,7 +50,7 @@ public static class GameLauncher
         if (install.IsoDirectory.Length > 0)
         {
             if (!Directory.Exists(install.IsoDirectory) && !File.Exists(install.IsoDirectory))
-                throw new IOException("ISO not found.");
+                throw new IOException("The ISO was not found. Set its folder in Game settings, under ISO.");
             psi.Arguments += " --iso " + Quote(install.IsoDirectory);
         }
         if (overlay)

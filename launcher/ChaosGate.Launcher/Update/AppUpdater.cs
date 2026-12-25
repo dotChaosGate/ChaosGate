@@ -6,7 +6,8 @@ namespace ChaosGate;
 
 internal enum CheckKind { UpToDate, Available, Manual, Refused, Failed }
 
-internal sealed record CheckResult(CheckKind Kind, string Message, AppRelease? Release = null);
+// Detail: the technical reason for the log, when Message is a whole sentence for the player.
+internal sealed record CheckResult(CheckKind Kind, string Message, AppRelease? Release = null, string? Detail = null);
 
 internal enum TrialOutcome { Waiting, Confirmed, Failed }
 
@@ -30,6 +31,7 @@ internal sealed class UpdateState
 // so the old files are moved into data\update\previous and the new ones moved in; the previous copy is the rollback.
 internal sealed class AppUpdater
 {
+    public const string UnreachableText = "Could not reach GitHub. Check your connection and try again.";
     public const string DefaultReleaseUrl = "https://" + PluginSignature.ReleaseHome + "latest/download/" + AppReleases.ManifestName;
     public const string DefaultBetaUrl = "https://" + PluginSignature.ReleaseHome + "download/" + AppReleases.Beta + "/" + AppReleases.ManifestName;
 
@@ -294,7 +296,7 @@ internal sealed class AppUpdater
         if (betaProblem != null)
         {
             if (!betaProblem.Message.StartsWith("HTTP 404", StringComparison.Ordinal))
-                _log("test version check: " + betaProblem.Message);
+                _log("test version check: " + (betaProblem.Detail ?? betaProblem.Message));
             return result;
         }
         return Pick(result, Evaluate(beta!));
@@ -309,7 +311,7 @@ internal sealed class AppUpdater
         {
             var (main, problem) = await Fetch(ReleaseUrl, null).ConfigureAwait(false);
             if (problem != null)
-                _log("overlay kill list not fetched: " + problem.Message);
+                _log("overlay kill list not fetched: " + (problem.Detail ?? problem.Message));
             return main?.Safety;
         }
         catch (Exception ex)
@@ -337,9 +339,13 @@ internal sealed class AppUpdater
         {
             bytes = await RemoteHttp.GetBytes(url, AppReleases.MaxManifestBytes, TimeSpan.FromSeconds(15)).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is IOException or HttpRequestException)
+        catch (IOException ex)
         {
             return (null, new CheckResult(CheckKind.Failed, ex.Message));
+        }
+        catch (HttpRequestException ex)
+        {
+            return (null, new CheckResult(CheckKind.Failed, UnreachableText, Detail: ex.Message));
         }
         AppRelease r;
         try
@@ -405,6 +411,10 @@ internal sealed class AppUpdater
             if (AppReleases.ExtractChecked(zip, r, StagingDir) is { } bad)
                 throw new IOException(bad);
             return StagingDir;
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new IOException(UnreachableText, ex);
         }
         finally
         {

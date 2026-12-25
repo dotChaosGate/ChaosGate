@@ -789,7 +789,7 @@ public sealed class MainForm : Form
     {
         if (_busy || _running)
             return false;
-        SetBusy(true, "Checking for a launcher update...");
+        SetBusy(true, "Checking the official launcher...");
         SetProgress(0);
         var cancel = BeginCancellable();
         try
@@ -806,7 +806,7 @@ public sealed class MainForm : Form
                     await LaunchAsync(direct: false, keepOpen: true);
                 return false;
             }
-            if (!CheckBridge(patcher, "Could not check for a launcher update"))
+            if (!CheckBridge(patcher, "Could not check the official launcher"))
                 return false;
 
             var progress = new Progress<(int Percent, string Label)>(p =>
@@ -1497,8 +1497,8 @@ public sealed class MainForm : Form
                 UpdateUpdateRow(r.Message);
                 break;
             default:
-                Program.Log($"update check: {r.Kind} {r.Message}");
-                UpdateUpdateRow((r.Kind == CheckKind.Refused ? "Update refused: " : "Update check failed: ") + r.Message);
+                Program.Log($"update check: {r.Kind} {r.Detail ?? r.Message}");
+                UpdateUpdateRow((r.Detail != null ? "" : r.Kind == CheckKind.Refused ? "Update refused: " : "Update check failed: ") + r.Message);
                 break;
         }
         return true;
@@ -1567,7 +1567,7 @@ public sealed class MainForm : Form
         {
             Program.Log("update: " + ex);
             SetBusy(false, ex.Message);
-            UpdateUpdateRow("Update failed: " + ex.Message);
+            UpdateUpdateRow((ex.Message.StartsWith("The update failed", StringComparison.Ordinal) ? "" : "Update failed: ") + ex.Message);
             return;
         }
         finally
@@ -1755,11 +1755,20 @@ public sealed class MainForm : Form
         catch (Exception ex) { Program.Log("save window position: " + ex.Message); }
     }
 
+    /// <summary>The newest log, or the newest of the kind the status line names.</summary>
+    public static FileInfo? LogToOpen(string dir, string status)
+    {
+        if (!Directory.Exists(dir))
+            return null;
+        var kind = status.Contains("overlay log", StringComparison.OrdinalIgnoreCase) ? "overlay-*.log"
+            : status.Contains("launcher log", StringComparison.OrdinalIgnoreCase) ? "launcher.log" : "*.log";
+        FileInfo? Newest(string pattern) => new DirectoryInfo(dir).GetFiles(pattern).OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault();
+        return Newest(kind) ?? Newest("*.log");
+    }
+
     private void OpenLatestLog()
     {
-        var latest = Directory.Exists(LauncherSettings.LogDir)
-            ? new DirectoryInfo(LauncherSettings.LogDir).GetFiles("*.log").OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault()
-            : null;
+        var latest = LogToOpen(LauncherSettings.LogDir, _status);
         if (latest == null)
         {
             OpenFolder(LauncherSettings.LogDir, create: true);
