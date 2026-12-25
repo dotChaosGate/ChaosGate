@@ -1071,16 +1071,18 @@ public sealed class MainForm : Form
         }
     }
 
+    private const string MissingFilesText = "ChaosGate files are missing, maybe removed by a virus scanner. Unzip ChaosGate again over its folder.";
+
     private void UpdateOverlayLine()
     {
         if (!_overlayCheck.Checked)
             _overlayRow.Set("Off", Level.Off);
         else if (!GameLauncher.OverlayFilesPresent)
-            _overlayRow.Set("Overlay files missing in the ChaosGate folder", Level.Bad);
+            _overlayRow.Set("Overlay files missing in the ChaosGate folder", Level.Bad, MissingFilesText);
         else if (!_install.BackendSupportsOverlay)
             _overlayRow.Set("Won't load with this renderer", Level.Warn);
         else if (_install.IsDx12 && !Dx12Loader.Available)
-            _overlayRow.Set("DX12 loader missing in the ChaosGate folder", Level.Bad);
+            _overlayRow.Set("DX12 loader missing in the ChaosGate folder", Level.Bad, MissingFilesText);
         else if (OverlayBlock() is { } block)
             _overlayRow.Set(OverlayOffText(block), Level.Warn);
         else if (_install.IsDx12)
@@ -1279,6 +1281,7 @@ public sealed class MainForm : Form
         _inject?.Cancel();
         var wanted = _overlayCheck.Checked && GameLauncher.OverlayFilesPresent && install.BackendSupportsOverlay
                      && (!install.IsDx12 || Dx12Loader.Available);
+        var missing = _overlayCheck.Checked && install.BackendSupportsOverlay && !wanted;
         var block = wanted ? OverlayBlock() : null;
         var overlay = wanted && block == null;
         var autoLogin = overlay && _autoLoginCheck.Checked && LoginStore.Exists && !LoginStore.IsCreateName(LoginStore.LoadUsername());
@@ -1334,7 +1337,7 @@ public sealed class MainForm : Form
                 Program.Log(StartDiagnostics.Describe(facts, direct, install.Backend, overlayState, envSet, StartDiagnostics.InheritedLoaderVariables()));
             }
             SetStatus((note != null ? note + " " : "") + (direct ? "Game started" : "Official launcher started") + (!overlay ? " without the overlay." : warning != null || inject != null ? "." : " with the overlay.")
-                      + (block != null ? " " + OverlayOffText(block) : "") + (warning != null ? " " + warning : "")
+                      + (block != null ? " " + OverlayOffText(block) : "") + (missing ? " " + MissingFilesText : "") + (warning != null ? " " + warning : "")
                       + (inject != null ? " Loading the DX12 overlay..." : ""));
             if (block != null)
                 Program.Log($"overlay off for client {install.ClientVersion}: {block.Reason}");
