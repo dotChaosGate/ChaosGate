@@ -26,7 +26,7 @@ struct Range {
     uint64_t at;
     uint32_t len;
 };
-constexpr uint32_t kMaxPatches = 128;
+constexpr uint32_t kMaxPatches = 256;
 Range g_patches[kMaxPatches];
 uint32_t g_patchCount = 0;
 
