@@ -363,7 +363,8 @@ void PostKey(uint32_t vk, uint8_t down)
     HWND h = overlay::Hwnd();
     if (!h || vk == 0 || vk > 255)
         return;
-    const UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
+    // Windows gives the E1 1D of the keyboard for Pause, and 1D is Ctrl.
+    const UINT scan = vk == VK_PAUSE ? 0x45 : MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
     LPARAM l = 1 | ((LPARAM)(scan & 0xFF) << 16);
     // The game reads the scan code: without the extended bit an arrow is the numpad key. Windows gives no E0 for the keys named here.
     if (scan >> 8 == 0xE0 || (vk >= VK_PRIOR && vk <= VK_DOWN) || vk == VK_INSERT || vk == VK_DELETE)
