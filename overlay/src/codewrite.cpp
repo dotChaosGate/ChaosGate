@@ -31,7 +31,8 @@ Range g_patches[kMaxPatches];
 uint32_t g_patchCount = 0;
 
 // Atomic so the split-lock control does not race on the list itself.
-constexpr uint32_t kMaxTraps = 16;
+// Every root trap and entry hook site has room.
+constexpr uint32_t kMaxTraps = 640;
 std::atomic<uint64_t> g_traps[kMaxTraps];
 
 std::atomic<uint32_t> g_refusalLogs{0};
@@ -139,18 +140,18 @@ constexpr uint64_t kReach = 0x7FFF0000ull;
 uint64_t AlignDown(uint64_t v, uint64_t a) { return v & ~(a - 1); }
 uint64_t AlignUp(uint64_t v, uint64_t a) { return (v + a - 1) & ~(a - 1); }
 
-uint8_t* TryArena(uint64_t at, uint64_t imageBase, uint64_t imageEnd)
+uint8_t* TryArena(uint64_t at, uint64_t imageBase, uint64_t imageEnd, uint32_t bytes)
 {
-    if (at + kCaveArena > imageBase + kReach || imageEnd > at + kReach)
+    if (at + bytes > imageBase + kReach || imageEnd > at + kReach)
         return nullptr;
     MEMORY_BASIC_INFORMATION mbi{};
-    if (!VirtualQuery((void*)at, &mbi, sizeof(mbi)) || mbi.State != MEM_FREE || (uint64_t)mbi.BaseAddress + mbi.RegionSize < at + kCaveArena)
+    if (!VirtualQuery((void*)at, &mbi, sizeof(mbi)) || mbi.State != MEM_FREE || (uint64_t)mbi.BaseAddress + mbi.RegionSize < at + bytes)
         return nullptr;
-    return (uint8_t*)VirtualAlloc((void*)at, kCaveArena, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    return (uint8_t*)VirtualAlloc((void*)at, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
 }
 
-// Free 64 KB within reach of every byte of the image: below it first, then above.
-uint8_t* AllocNear(uint64_t base, uint64_t size)
+// Free memory within reach of every byte of the image: below it first, then above.
+uint8_t* AllocNear(uint64_t base, uint64_t size, uint32_t bytes)
 {
     SYSTEM_INFO si{};
     GetSystemInfo(&si);
@@ -158,22 +159,22 @@ uint8_t* AllocNear(uint64_t base, uint64_t size)
     const uint64_t minApp = AlignUp((uint64_t)si.lpMinimumApplicationAddress, gran), maxApp = (uint64_t)si.lpMaximumApplicationAddress;
     const uint64_t end = base + size;
     const uint64_t lo = std::max(minApp, end > kReach ? AlignUp(end - kReach, gran) : 0);
-    for (uint64_t a = base >= kCaveArena ? AlignDown(base - kCaveArena, gran) : 0; a >= lo && a + kCaveArena <= base;) {
-        if (uint8_t* p = TryArena(a, base, end))
+    for (uint64_t a = base >= bytes ? AlignDown(base - bytes, gran) : 0; a >= lo && a + bytes <= base;) {
+        if (uint8_t* p = TryArena(a, base, end, bytes))
             return p;
         MEMORY_BASIC_INFORMATION mbi{};
         if (!VirtualQuery((void*)a, &mbi, sizeof(mbi)))
             break;
         const uint64_t start = mbi.State == MEM_FREE ? a : (uint64_t)mbi.AllocationBase;
-        uint64_t next = start >= kCaveArena + lo ? AlignDown(start - kCaveArena, gran) : 0;
+        uint64_t next = start >= bytes + lo ? AlignDown(start - bytes, gran) : 0;
         if (next >= a)
             next = a >= gran ? a - gran : 0;
         if (next < lo)
             break;
         a = next;
     }
-    for (uint64_t a = AlignUp(end, gran); a + kCaveArena - base <= kReach && a + kCaveArena <= maxApp;) {
-        if (uint8_t* p = TryArena(a, base, end))
+    for (uint64_t a = AlignUp(end, gran); a + bytes - base <= kReach && a + bytes <= maxApp;) {
+        if (uint8_t* p = TryArena(a, base, end, bytes))
             return p;
         MEMORY_BASIC_INFORMATION mbi{};
         if (!VirtualQuery((void*)a, &mbi, sizeof(mbi)))
@@ -191,7 +192,7 @@ bool EnsureArena(uint64_t base, uint64_t size, char* note, size_t noteSize)
 {
     if (g_arena || g_arenaFailed)
         return g_arena != nullptr;
-    uint8_t* p = size ? AllocNear(base, size) : nullptr;
+    uint8_t* p = size ? AllocNear(base, size, kCaveArena) : nullptr;
     if (p) {
         memset(p, 0xCC, kCaveArena);
         DWORD old = 0;
@@ -329,6 +330,41 @@ uint8_t TrapByte(uint64_t at, uint8_t span, uint8_t from, uint8_t to, bool arm)
     if (restoreError)
         Log("code write at 0x%llX: protection not restored (%lu)", (unsigned long long)at, restoreError);
     return result;
+}
+
+uint8_t EntryBytes(uint64_t at, uint32_t len, const uint8_t* from, const uint8_t* to, bool keep)
+{
+    const uint64_t block = at & ~7ull;
+    const uint32_t shift = (uint32_t)(at - block);
+    if (!at || len < 1 || shift + len > 8)
+        return kRefused;
+    uint8_t result;
+    DWORD restoreError = 0;
+    {
+        std::lock_guard<std::mutex> l(TrapLock());
+        DWORD old = 0;
+        if (!VirtualProtect((void*)block, 8, PAGE_EXECUTE_READWRITE, &old))
+            return kProtectFailed;
+        result = SwapQword(block, shift, len, from, to);
+        DWORD tmp = 0;
+        if (!VirtualProtect((void*)block, 8, old, &tmp))
+            restoreError = GetLastError();
+        if (result == kDone)
+            FlushInstructionCache(GetCurrentProcess(), (void*)block, 8);
+        if (!keep && result != kProtectFailed)
+            for (std::atomic<uint64_t>& t : g_traps)
+                if ((t.load(std::memory_order_relaxed) & kTrapAddress) == at)
+                    t.store(0, std::memory_order_relaxed);
+    }
+    if (restoreError)
+        Log("code write at 0x%llX: protection not restored (%lu)", (unsigned long long)at, restoreError);
+    return result;
+}
+
+uint8_t* AllocNearImage(uint64_t base, uint64_t size, uint32_t bytes)
+{
+    std::lock_guard<std::mutex> l(g_codeWrite);
+    return AllocNear(base, size, bytes);
 }
 
 bool Patched(uint64_t at)

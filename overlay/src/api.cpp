@@ -851,6 +851,7 @@ const NativeApi kTable = {
     hudlayout::State, HudLayoutSet, hudlayout::SeenGroups, HudLayoutSeenClips,
     UiPanelsBegin, UiPanelsEnd, UiPanelsSet, UiPanelsSeen,
     HudLayoutInfo,
+    memory::ArmAny,
 };
 
 } // namespace

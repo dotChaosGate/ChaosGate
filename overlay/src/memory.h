@@ -4,7 +4,8 @@
 namespace cg::memory {
 
 // Memory services for plugins (api level 3): guarded reads and signature scans;
-// root capture uses hardware breakpoints (DR0..DR3), or one-byte entry traps where the host does not deliver them.
+// root capture uses recording entry hooks, hardware breakpoints (DR0..DR3) for addresses that cannot be hooked, and
+// one-byte entry traps where the host does not deliver breakpoints.
 
 // Runtime base of the main exe (0 when unavailable), and a preferred-base address translated to runtime.
 uint64_t ImageBase();
@@ -42,6 +43,9 @@ constexpr uint32_t kArmed = 0, kSlotBusy = 1, kOutsideImage = 2, kNotPatchable =
 // registers plus the entry RSP and counts one hit. Never blocks on the mode decision.
 uint8_t ArmEx(int32_t slot, uint64_t address, uint32_t* reason);
 uint8_t Arm(int32_t slot, uint64_t address);
+// Arms by entry hook on any free slot from 4 up; when the address cannot be hooked, on a breakpoint slot, preferred first.
+// In trap mode every slot is an entry trap. *slot is the one to pass to Latest and Disarm.
+uint8_t ArmAny(int32_t preferred, uint64_t address, int32_t* slot, uint32_t* reason);
 void Disarm(int32_t slot);
 // Arms any thread created after the last call. After the first Arm a worker arms threads queued by OnThreadAttach,
 // plus a full pass every 45 s; the framework's ~1/s call only runs it when the worker could not start.

@@ -1,5 +1,10 @@
 # Changelog
 
+## Next
+
+- Plugins no longer run out of memory watch slots. Custom HUD, Area Map and other plugins work together.
+- Fixed a rare crash when a plugin starts or stops watching the game.
+
 ## 0.8.43
 
 - Texture pack updates show on the Updates page. Needs Texture Packs 1.4.4.

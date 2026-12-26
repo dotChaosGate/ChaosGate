@@ -16,6 +16,7 @@
 
 #include "log.h"
 #include "perf.h"
+#include "roothook.h"
 #include "roottrap.h"
 #include "safemem.h"
 
@@ -33,8 +34,9 @@ extern "C" __attribute__((noinline, used)) void CgDrProbe() { g_drProbeSink = g_
 namespace cg::memory {
 namespace {
 
-constexpr uint32_t kSlotCount = 4;
-constexpr uint8_t kKindBreakpoint = 1, kKindTrap = 2;
+// Debug registers; the slots after them are entry hooks, or entry traps in trap mode.
+constexpr uint32_t kSlotCount = 4, kSlotTotal = kSlotCount + 512;
+constexpr uint8_t kKindBreakpoint = 1, kKindTrap = 2, kKindHook = 3;
 
 struct SlotState {
     std::atomic<uint64_t> address{0}; // 0 = disarmed
@@ -48,7 +50,7 @@ struct SlotState {
     // Last address put in debug registers; kept through the set and clear passes for Dr6-clear hits.
     std::atomic<uint64_t> drAddress{0};
 };
-SlotState g_slots[kSlotCount];
+SlotState g_slots[kSlotTotal];
 // The last 32 distinct addresses put in a debug register, for Dr6-clear hits on threads a disarm pass missed.
 // Past 32 the oldest is overwritten.
 constexpr uint32_t kDrEver = 32;
@@ -65,6 +67,8 @@ std::mutex g_threadMutex;
 std::unordered_set<uint32_t> g_armedThreads;
 
 std::atomic<uint8_t> g_mode{kModePending};
+// Set before the mode is published.
+std::atomic<bool> g_hooks{false};
 std::once_flag g_modeOnce;
 // CHAOSGATE_ROOTS=breakpoints: no switch to entry traps.
 std::atomic<bool> g_modeForced{false};
@@ -148,8 +152,10 @@ LONG NTAPI RootHandler(PEXCEPTION_POINTERS info)
     if (!info || !info->ContextRecord || !info->ExceptionRecord)
         return EXCEPTION_CONTINUE_SEARCH;
     if (info->ExceptionRecord->ExceptionCode == EXCEPTION_BREAKPOINT)
-        return roottrap::Handle(*info->ContextRecord, (uint64_t)info->ExceptionRecord->ExceptionAddress) ? EXCEPTION_CONTINUE_EXECUTION
-                                                                                                        : EXCEPTION_CONTINUE_SEARCH;
+        return roottrap::Handle(*info->ContextRecord, (uint64_t)info->ExceptionRecord->ExceptionAddress) ||
+                       roothook::Handle(*info->ContextRecord, (uint64_t)info->ExceptionRecord->ExceptionAddress)
+                   ? EXCEPTION_CONTINUE_EXECUTION
+                   : EXCEPTION_CONTINUE_SEARCH;
     if (info->ExceptionRecord->ExceptionCode != 0x80000004 /* STATUS_SINGLE_STEP */)
         return EXCEPTION_CONTINUE_SEARCH;
     CONTEXT& c = *info->ContextRecord;
@@ -379,17 +385,17 @@ void CountBytes()
             g_byteFreq[*(const uint8_t*)a]++;
 }
 
-// Compares against the original bytes where an entry trap sits.
+// Compares against the original bytes where an entry trap or hook sits.
 bool MatchesAt(const Pattern& pat, const uint8_t* p)
 {
-    if (!roottrap::AnyPublished()) {
+    if (!roottrap::AnyPublished() && !roothook::AnyPublished()) {
         for (size_t j = 0; j < pat.bytes.size(); j++)
             if (pat.mask[j] && p[j] != pat.bytes[j])
                 return false;
         return true;
     }
     for (size_t j = 0; j < pat.bytes.size(); j++)
-        if (pat.mask[j] && roottrap::Original((uint64_t)p + j, p[j]) != pat.bytes[j])
+        if (pat.mask[j] && roothook::Original((uint64_t)p + j, roottrap::Original((uint64_t)p + j, p[j])) != pat.bytes[j])
             return false;
     return true;
 }
@@ -412,9 +418,11 @@ uint64_t ScanOnce(const Pattern& pat, int* matches)
     *matches = 0;
     uint64_t found = 0;
     const uint8_t key = pat.bytes[anchor];
-    // memchr cannot stop on an anchor that sits on a trapped byte; those starts are tried below.
-    uint64_t trapped[roottrap::kClientSites + 1];
-    const uint32_t trappedCount = roottrap::AnyPublished() && key != 0xCC ? roottrap::TrappedSites(trapped, roottrap::kClientSites + 1) : 0;
+    // memchr cannot stop on an anchor that sits on a trapped or hooked byte; those starts are tried below.
+    std::vector<uint64_t> trapped(roottrap::kClientSites + 1 + (roothook::AnyPublished() ? roothook::kMaxSites * 5 : 0));
+    uint32_t trappedCount = roottrap::AnyPublished() && key != 0xCC ? roottrap::TrappedSites(trapped.data(), roottrap::kClientSites + 1) : 0;
+    if (roothook::AnyPublished())
+        trappedCount += roothook::Hidden(key, trapped.data() + trappedCount, (uint32_t)trapped.size() - trappedCount);
     for (const auto& range : ScanRanges()) {
         const uint8_t* p = (const uint8_t*)range.first;
         size_t n = (size_t)(range.second - range.first);
@@ -986,6 +994,64 @@ const char* ModeName(uint8_t m)
     return m == kModeBreakpoints ? "breakpoints" : m == kModeTrap ? "trap" : m == kModeUnavailable ? "unavailable" : "pending";
 }
 
+// False when a thread keeps standing in [from, to) or cannot be looked at. The entry is held by an int3, so a thread seen
+// outside once cannot come in again; one that is taking the int3 shows the byte after it for a moment.
+bool ThreadsClear(uint64_t from, uint64_t to)
+{
+    const DWORD self = GetCurrentThreadId();
+    std::vector<DWORD> left, still;
+    for (int pass = 0; pass < 50; pass++) {
+        still.clear();
+        const bool listed = ForEachThread(kThreadContextAccess, [&](DWORD id, HANDLE t) {
+            if (id == self || (pass && std::find(left.begin(), left.end(), id) == left.end()))
+                return;
+            bool seen = false;
+            CONTEXT c{};
+            c.ContextFlags = CONTEXT_CONTROL;
+            if (SuspendThread(t) != (DWORD)-1) {
+                seen = GetThreadContext(t, &c) != 0;
+                ResumeThread(t);
+            }
+            DWORD code = 0;
+            if (seen ? c.Rip >= from && c.Rip < to : !GetExitCodeThread(t, &code) || code == STILL_ACTIVE)
+                still.push_back(id);
+        });
+        if (!listed)
+            return false;
+        if (still.empty())
+            return true;
+        left.swap(still);
+        Sleep(1);
+    }
+    return false;
+}
+
+bool HooksWork()
+{
+    // A crash inside the test leaves the marker behind; the next launch then keeps to breakpoints.
+    const std::wstring marker = HomeDir() + L"\\hooks-selftest.marker";
+    if (GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        Log("memory: an earlier entry hook self-test did not finish; delete %s to try again", ToUtf8(marker).c_str());
+        return false;
+    }
+    HANDLE f = CreateFileW(marker.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f != INVALID_HANDLE_VALUE)
+        CloseHandle(f);
+    double perHit = 0;
+    const char* failure = "no exception handler";
+    bool ok = false;
+    if (EnsureVeh()) {
+        PutVehFirst(g_vehFirstSelfTest);
+        ok = roothook::SelfTest(&ThreadsClear, &perHit, &failure);
+    }
+    DeleteFileW(marker.c_str());
+    if (ok)
+        Log("memory: entry hook self-test passed: %.3f us per hit", perHit);
+    else
+        Log("memory: entry hook self-test failed: %s", failure ? failure : "?");
+    return ok;
+}
+
 // A crash inside the self-test leaves the marker behind; the next launch then keeps entry traps off.
 bool SelfTestPasses(bool ignoreMarker, std::string& why)
 {
@@ -1166,7 +1232,9 @@ void DecideMode()
         if (!failed.empty())
             why += "; " + failed;
     }
-    Log("memory: roots by %s (%s, host 0x%04X, sysname %s)", ModeName(mode), why.c_str(), (unsigned)machine,
+    if (mode == kModeBreakpoints && !g_modeForced.load(std::memory_order_relaxed))
+        g_hooks.store(HooksWork(), std::memory_order_relaxed);
+    Log("memory: roots by %s%s (%s, host 0x%04X, sysname %s)", g_hooks.load(std::memory_order_relaxed) ? "entry hooks, else " : "", ModeName(mode), why.c_str(), (unsigned)machine,
         sysname.empty() ? "-" : sysname.c_str());
     g_mode.store(mode, std::memory_order_release);
 }
@@ -1280,9 +1348,28 @@ uint32_t ArmTrap(int32_t slot, uint64_t address)
     return kArmed;
 }
 
+uint32_t ArmHook(int32_t slot, uint64_t address)
+{
+    SlotState& s = g_slots[slot];
+    uint64_t base = 0, size = 0;
+    if (!ClientImage(&base, &size) || address < base || address - base >= size)
+        return kOutsideImage;
+    PutVehFirst(g_vehFirstClient);
+    uint32_t reason = kNotPatchable;
+    const int64_t t0 = perf::Now();
+    const int site = roothook::Arm(address, &ThreadsClear, &reason);
+    if (site < 0)
+        return reason;
+    s.site.store(site, std::memory_order_relaxed);
+    s.hitsBase.store(roothook::Hits(site), std::memory_order_relaxed);
+    s.address.store(address, std::memory_order_release);
+    Log("memory: root slot %d hooked at 0x%llX in %lld us", slot, (unsigned long long)address, (long long)perf::Since(t0));
+    return kArmed;
+}
+
 uint32_t ArmAs(int32_t slot, uint64_t address, uint8_t kind)
 {
-    if (slot < 0 || slot >= (int)kSlotCount)
+    if (slot < 0 || slot >= (int)(kind == kKindBreakpoint ? kSlotCount : kSlotTotal))
         return kSlotBusy;
     if (!address)
         return kOutsideImage;
@@ -1291,7 +1378,7 @@ uint32_t ArmAs(int32_t slot, uint64_t address, uint8_t kind)
     if (!s.address.compare_exchange_strong(expected, (uint64_t)1)) // 1 = arming, blocks a second owner
         return kSlotBusy;
     s.kind.store(kind, std::memory_order_relaxed);
-    const uint32_t r = kind == kKindTrap ? ArmTrap(slot, address) : ArmBreakpoint(slot, address);
+    const uint32_t r = kind == kKindTrap ? ArmTrap(slot, address) : kind == kKindHook ? ArmHook(slot, address) : ArmBreakpoint(slot, address);
     if (r != kArmed)
         s.address.store(0, std::memory_order_release);
     return r;
@@ -1322,7 +1409,8 @@ uint8_t RootMode()
 uint8_t ArmEx(int32_t slot, uint64_t address, uint32_t* reason)
 {
     uint32_t r;
-    switch (RootMode()) {
+    switch (slot < (int32_t)kSlotCount ? RootMode() : 0xFF) {
+        case 0xFF: r = kSlotBusy; break;
         case kModeBreakpoints: r = ArmAs(slot, address, kKindBreakpoint); break;
         case kModeTrap: r = ArmAs(slot, address, kKindTrap); break;
         case kModeUnavailable: r = kArmUnavailable; break;
@@ -1334,6 +1422,29 @@ uint8_t ArmEx(int32_t slot, uint64_t address, uint32_t* reason)
 }
 
 uint8_t Arm(int32_t slot, uint64_t address) { return ArmEx(slot, address, nullptr); }
+
+uint8_t ArmAny(int32_t preferred, uint64_t address, int32_t* slot, uint32_t* reason)
+{
+    const uint8_t mode = RootMode();
+    uint32_t r = kSlotBusy;
+    int32_t got = -1;
+    const uint8_t kind = mode == kModeTrap ? kKindTrap : mode == kModeBreakpoints && g_hooks.load(std::memory_order_relaxed) ? kKindHook : 0;
+    for (int32_t i = kSlotCount; kind && r == kSlotBusy && i < (int32_t)kSlotTotal; i++)
+        if (!g_slots[i].address.load(std::memory_order_relaxed) && (r = ArmAs(i, address, kind)) == kArmed)
+            got = i;
+    if (got < 0 && kind != kKindTrap) {
+        const int32_t first = preferred >= 0 && preferred < (int32_t)kSlotCount ? preferred : 0;
+        r = kSlotBusy;
+        for (int32_t i = 0; r == kSlotBusy && i < (int32_t)kSlotCount; i++)
+            if (ArmEx((first + i) % (int32_t)kSlotCount, address, &r))
+                got = (first + i) % (int32_t)kSlotCount;
+    }
+    if (slot)
+        *slot = got;
+    if (reason)
+        *reason = r;
+    return got >= 0 ? 1 : 0;
+}
 
 uint64_t ImageBase()
 {
@@ -1455,6 +1566,8 @@ uint32_t Read(uint64_t addr, void* out, uint32_t len)
     }
     if (done && roottrap::AnyPublished())
         roottrap::Substitute(addr, (uint8_t*)out, done);
+    if (done && roothook::AnyPublished())
+        roothook::Substitute(addr, (uint8_t*)out, done);
     return done;
 }
 
@@ -1477,17 +1590,18 @@ uint8_t Probe(uint64_t addr, uint32_t len)
 
 void Disarm(int32_t slot)
 {
-    if (slot < 0 || slot >= (int)kSlotCount)
+    if (slot < 0 || slot >= (int)kSlotTotal)
         return;
     SlotState& s = g_slots[slot];
     if (!s.address.load(std::memory_order_acquire))
         return;
-    if (s.kind.load(std::memory_order_relaxed) == kKindTrap) {
+    if (const uint8_t kind = s.kind.load(std::memory_order_relaxed); kind != kKindBreakpoint) {
         const uint64_t was = s.address.exchange(0, std::memory_order_acq_rel);
         if (was > 1) {
             const int site = s.site.load(std::memory_order_relaxed);
-            const uint64_t hits = roottrap::Hits(site) - s.hitsBase.load(std::memory_order_relaxed);
-            roottrap::Disarm(site);
+            const uint64_t all = kind == kKindHook ? roothook::Hits(site) : roottrap::Hits(site);
+            const uint64_t hits = all - s.hitsBase.load(std::memory_order_relaxed);
+            kind == kKindHook ? roothook::Disarm(site) : roottrap::Disarm(site);
             Log("memory: root slot %d disarmed (hits %llu)", slot, (unsigned long long)hits);
         }
         return;
@@ -1580,19 +1694,19 @@ void Maintain()
 
 uint8_t Latest(int32_t slot, uint64_t* outArgs, uint64_t* outHits)
 {
-    if (slot < 0 || slot >= (int)kSlotCount)
+    if (slot < 0 || slot >= (int)kSlotTotal)
         return 0;
     SlotState& s = g_slots[slot];
-    if (s.kind.load(std::memory_order_relaxed) == kKindTrap) {
+    if (const uint8_t kind = s.kind.load(std::memory_order_relaxed); kind != kKindBreakpoint) {
         // Site hits count from this slot's arm; no hit yet reads as zero arguments, as a fresh breakpoint slot does.
         const uint64_t armed = s.address.load(std::memory_order_acquire);
         uint64_t hits = 0, args[5] = {};
         if (armed > 1) {
             const int site = s.site.load(std::memory_order_relaxed);
-            hits = roottrap::Hits(site) - s.hitsBase.load(std::memory_order_relaxed);
+            hits = (kind == kKindHook ? roothook::Hits(site) : roottrap::Hits(site)) - s.hitsBase.load(std::memory_order_relaxed);
             if (hits) {
-                roottrap::Args(site, args);
-                if (!s.firstHitLogged.exchange(true, std::memory_order_relaxed))
+                kind == kKindHook ? roothook::Args(site, args) : roottrap::Args(site, args);
+                if (kind == kKindTrap && !s.firstHitLogged.exchange(true, std::memory_order_relaxed))
                     Log("memory: root slot %d first trap hit", slot);
             }
         }

@@ -6,9 +6,9 @@
 namespace cg::api {
 
 #ifdef CG_EXT
-constexpr uint32_t kApiVersion = 33;
+constexpr uint32_t kApiVersion = 34;
 #else
-constexpr uint32_t kApiVersion = 32;
+constexpr uint32_t kApiVersion = 33;
 #endif
 
 constexpr int32_t kMaxPolyPoints = 1024;
@@ -336,6 +336,10 @@ struct NativeApi {
     uint32_t (*uiPanelsSeen)(UiPanel* out, uint32_t max);
     // Where the HUD target lies in the window and where each group sits in the stock HUD (render thread).
     uint8_t (*hudLayoutInfo)(HudInfo* out, uint32_t size);
+
+    // Arms a root on any free slot, by entry hook where the address allows it (memory.h ArmAny). *slot is the slot for
+    // rootLatest and rootDisarm; reasons as in rootArmEx.
+    uint8_t (*rootArmAny)(int32_t preferred, uint64_t address, int32_t* slot, uint32_t* reason);
 };
 
 // Filled in by the framework's Initialize.

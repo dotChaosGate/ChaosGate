@@ -9,7 +9,7 @@ namespace cg::roottrap {
 // then an absolute jump back) and is never freed or reused, so a thread that fetched the int3 before a disarm still
 // resolves. All exits leave game code and registers untouched apart from the redirect.
 
-constexpr uint32_t kClientSites = 8;
+constexpr uint32_t kClientSites = 64;
 constexpr int kSelfTestSite = (int)kClientSites;
 
 enum Reason : uint32_t { kOk = 0, kNotPatchable = 3, kCodePatched = 7 };

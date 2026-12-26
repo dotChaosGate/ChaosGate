@@ -4,7 +4,7 @@
 namespace cg::codewrite {
 
 // One lock for every write into the client image: code patches, root trap bytes and import slots.
-// Lock order: g_render > g_imgui > g_threadMutex > trap mutex > g_codeWrite (leaf).
+// Lock order: g_render > g_imgui > g_threadMutex > trap and hook mutex > g_codeWrite (leaf).
 
 enum : uint8_t { kDone = 0, kMismatch = 1, kProtectFailed = 2, kRefused = 3, kNotRestored = 4 };
 
@@ -16,6 +16,13 @@ uint8_t Swap(uint64_t address, uint32_t len, const uint8_t* from, const uint8_t*
 // One trap byte, from -> to; span is the entry's displaced length. Arming refuses when a live patch touches the span
 // (kRefused). The span counts as armed after an arming kDone and stops counting after a disarming kDone or kMismatch.
 uint8_t TrapByte(uint64_t at, uint8_t span, uint8_t from, uint8_t to, bool arm);
+
+// Replaces len bytes at an armed entry in one write; they lie in one aligned qword. keep false stops counting the span
+// after kDone or kMismatch.
+uint8_t EntryBytes(uint64_t at, uint32_t len, const uint8_t* from, const uint8_t* to, bool keep);
+
+// Read-write memory from which rel32 reaches every byte of the image and back; null when there is none.
+uint8_t* AllocNearImage(uint64_t base, uint64_t size, uint32_t bytes);
 
 // True when a live patch covers the byte.
 bool Patched(uint64_t at);

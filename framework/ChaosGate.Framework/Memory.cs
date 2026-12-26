@@ -12,7 +12,7 @@ public readonly struct RootArgs
 /// <summary>How roots are captured in this session (API level 16).</summary>
 public enum RootCaptureMode
 {
-    /// <summary>Hardware breakpoints.</summary>
+    /// <summary>Recording entry hooks, or a hardware breakpoint where an address cannot be hooked.</summary>
     Breakpoints = 0,
     /// <summary>One-byte entry traps, on systems whose debug registers do not work.</summary>
     Trap = 1,
@@ -48,7 +48,7 @@ public static class RootArmFailureExtensions
             or RootArmFailure.NotAvailable;
 }
 
-/// <summary>One armed root, by hardware breakpoint or entry trap. Disposed watches disarm their slot; the manager also
+/// <summary>One armed root, by entry hook, hardware breakpoint or entry trap. Disposed watches disarm their slot; the manager also
 /// releases any watch left behind when a plugin unloads.</summary>
 public sealed unsafe class RootWatch : IDisposable
 {
@@ -90,7 +90,7 @@ public sealed unsafe class RootWatch : IDisposable
 }
 
 /// <summary>Access to the client's memory: guarded reads, signature resolve, small code patches and
-/// root capture by hardware breakpoint or entry trap.</summary>
+/// root capture by entry hook, hardware breakpoint or entry trap.</summary>
 public sealed unsafe partial class GameMemory
 {
     private readonly List<RootWatch> _watches = new();
@@ -178,8 +178,9 @@ public sealed unsafe partial class GameMemory
     /// <summary>How roots are captured in this session (API level 16).</summary>
     public RootCaptureMode RootCapture => Available ? (RootCaptureMode)Native.Api->RootMode() : RootCaptureMode.Unavailable;
 
-    /// <summary>Arms a root at a function in the client exe, by hardware breakpoint or entry trap. Slots 0-3.
-    /// Returns null when the slot is busy or the address is outside the exe.</summary>
+    /// <summary>Arms a root at a function in the client exe. A function start takes an entry hook, of which there are plenty;
+    /// any other address needs one of the four hardware breakpoints, slot (0-3) first. The watch's Slot says which it got.
+    /// Returns null when no breakpoint is free or the address is outside the exe.</summary>
     public RootWatch? ArmRoot(int slot, nint address) => ArmRoot(slot, address, out _);
 
     /// <summary>As <see cref="ArmRoot(int, nint)"/>, with the reason when it returns null (API level 16).
@@ -195,13 +196,14 @@ public sealed unsafe partial class GameMemory
             return null;
         }
         uint reason;
-        if (Native.Api->RootArmEx(slot, (ulong)address, &reason) == 0)
+        int got;
+        if (Native.Api->RootArmAny(slot, (ulong)address, &got, &reason) == 0)
         {
             why = (RootArmFailure)reason;
             return null;
         }
         why = RootArmFailure.None;
-        var w = new RootWatch(this, slot, address);
+        var w = new RootWatch(this, got, address);
         lock (_watches)
         {
             if (!_released)

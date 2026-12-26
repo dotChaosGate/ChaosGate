@@ -212,15 +212,8 @@ uint32_t LocateHide()
 uint32_t ArmCapture()
 {
     uint32_t reason = memory::kSlotBusy;
-    for (int slot = 3; slot >= 0; slot--) {
-        if (memory::ArmEx(slot, g_dispatcher, &reason)) {
-            g_slot = slot;
-            g_armedAt = GetTickCount64();
-            return memory::kArmed;
-        }
-        if (reason != memory::kSlotBusy)
-            break;
-    }
+    if (memory::ArmAny(3, g_dispatcher, &g_slot, &reason))
+        g_armedAt = GetTickCount64();
     return reason;
 }
 
