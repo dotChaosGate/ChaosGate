@@ -167,9 +167,10 @@ LONG NTAPI RootHandler(PEXCEPTION_POINTERS info)
         return EXCEPTION_CONTINUE_EXECUTION;
     }
     uint64_t dr6 = c.Dr6 & 0xF; // B0..B3, the instruction-breakpoint class only; TF (BS) passes through
-    // Wine reports hits on threads armed by another thread with Dr6 clear: match Rip to the debug-register addresses.
+    // A hit arrives with Dr6 clear when the thread's debug registers were set while it was on its way here, and on Wine for
+    // every thread armed by another one: match Rip to the debug-register addresses.
     // BS (0x4000) marks a real single step; TF is already clear in the delivered context.
-    if (!dr6 && g_wineHost.load(std::memory_order_relaxed) && !(c.Dr6 & 0x4000)) {
+    if (!dr6 && !(c.Dr6 & 0x4000)) {
         for (uint32_t slot = 0; slot < kSlotCount; slot++)
             if (g_slots[slot].drAddress.load(std::memory_order_relaxed) == c.Rip)
                 dr6 |= 1ull << slot;
