@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 0.8.44
 
 - Plugins no longer run out of memory watch slots. Custom HUD, Area Map and other plugins work together.
 - Fixed a rare crash when a plugin starts or stops watching the game.
