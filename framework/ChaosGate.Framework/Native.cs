@@ -199,6 +199,9 @@ internal unsafe struct NativeApi
     public delegate* unmanaged<NativeHudInfo*, uint, byte> HudLayoutInfo;
     public delegate* unmanaged<int, ulong, int*, uint*, byte> RootArmAny;
     public delegate* unmanaged<byte, int, float, void> SmoothFieldsSet;
+    public delegate* unmanaged<uint, void*, uint, uint, uint, byte> TexSwapUpdate;
+    public delegate* unmanaged<NativeHudClip*, uint, uint, byte> HudClipsSet;
+    public delegate* unmanaged<uint> HudClipsHits;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -239,6 +242,13 @@ internal unsafe struct NativeHudGroup
     public int Left, Top, Right, Bottom;
     public uint RuleCount;
     public fixed int Rules[MaxRules * 8];
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeHudClip
+{
+    public int MinLeft, MaxLeft, MinTop, MaxTop, MinRight, MaxRight, MinBottom, MaxBottom;
+    public int Left, Top, Right, Bottom;
 }
 
 [StructLayout(LayoutKind.Sequential)]

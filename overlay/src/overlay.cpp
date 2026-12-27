@@ -7,6 +7,7 @@
 #include <string>
 
 #include <imm.h>
+#include <windowsx.h>
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -395,6 +396,74 @@ void PostHeldFocusLoss()
     PostMessageW(g_hwnd, WM_KILLFOCUS, 0, kReplayTag);
 }
 
+// A virtual pointer for developer tools (Mod Tools' posted input): mouse moves and buttons posted with 'CG' in
+// wParam's high word, which real moves and button presses never carry. ImGui's backend would lose such a pointer at
+// once (its move starts leave tracking, which ends at once with the real cursor elsewhere, and each frame it takes
+// the hovered window from the real cursor), so the overlay keeps the posted place for ImGui instead. Real mouse
+// movement ends it, as does 3 s without posted input with no posted button held. Untagged input is unchanged.
+constexpr WPARAM kVirtualMouseTag = 0x4347;
+std::atomic<int> g_vmX{0}, g_vmY{0};          // screen position
+std::atomic<uint64_t> g_vmAt{0};              // GetTickCount64 of the last posted message; 0: off
+std::atomic<int> g_vmButtons{0};              // posted buttons held
+std::atomic<int64_t> g_vmReal{INT64_MIN};      // the real cursor when the posted pointer started
+
+bool TakeVirtualMouse(HWND h, UINT m, WPARAM& w, LPARAM l)
+{
+    if ((w >> 16) != kVirtualMouseTag)
+        return false;
+    int bit = 0;
+    switch (m) {
+    case WM_MOUSEMOVE: break;
+    case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK: bit = 1; break;
+    case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK: bit = 2; break;
+    case WM_MBUTTONDOWN: case WM_MBUTTONUP: case WM_MBUTTONDBLCLK: bit = 4; break;
+    default: return false;
+    }
+    w &= 0xFFFF;
+    POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+    ClientToScreen(h, &p);
+    if (g_vmAt.load() == 0) {
+        POINT r{};
+        GetCursorPos(&r);
+        g_vmReal = ((int64_t)r.x << 32) | (uint32_t)r.y;
+    }
+    g_vmX = p.x;
+    g_vmY = p.y;
+    if (bit && (m == WM_LBUTTONUP || m == WM_RBUTTONUP || m == WM_MBUTTONUP))
+        g_vmButtons &= ~bit;
+    else if (bit)
+        g_vmButtons |= bit;
+    g_vmAt = GetTickCount64();
+    return true;
+}
+
+// Each frame after the backend's own mouse update: the posted place and the window under it, while it lasts.
+void ApplyVirtualMouse(ImGuiIO& io)
+{
+    const uint64_t at = g_vmAt.load();
+    if (at == 0)
+        return;
+    POINT r{};
+    const bool moved = GetCursorPos(&r) && (((int64_t)r.x << 32) | (uint32_t)r.y) != g_vmReal.load();
+    if (moved || (g_vmButtons.load() == 0 && GetTickCount64() - at > 3000)) {
+        g_vmAt = 0;
+        g_vmButtons = 0;
+        return;
+    }
+    POINT p{g_vmX.load(), g_vmY.load()};
+    if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {
+        io.AddMousePosEvent((float)p.x, (float)p.y);
+        ImGuiID id = 0;
+        if (HWND under = WindowFromPoint(p))
+            if (ImGuiViewport* v = ImGui::FindViewportByPlatformHandle((void*)under))
+                id = v->ID;
+        io.AddMouseViewportEvent(id);
+    } else {
+        ScreenToClient(g_hwnd, &p);
+        io.AddMousePosEvent((float)p.x, (float)p.y);
+    }
+}
+
 // winit 0.30 panics on a dead-key message whose key press it never got. Window thread only.
 bool g_keyDownForwarded = false;
 
@@ -431,9 +500,22 @@ LRESULT CALLBACK HookWndProc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
 
     const bool replay = l == kReplayTag && IsFocusLoss(m, w);
+    // A posted (virtual) move goes to ImGui as a position only, so no leave tracking starts; buttons go on as usual.
+    const bool virtualMouse = TakeVirtualMouse(h, m, w, l);
+    // While the posted pointer lasts, the real cursor's leaving the window doesn't take ImGui's pointer away.
+    const bool leaveDuringVirtual = (m == WM_MOUSELEAVE || m == WM_NCMOUSELEAVE) && g_vmAt.load() != 0;
     if (replay)
         l = 0;
-    else {
+    else if (virtualMouse && m == WM_MOUSEMOVE) {
+        std::lock_guard<std::recursive_mutex> lk(g_imgui);
+        if (g_context) {
+            POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+            ImGuiIO& vio = ImGui::GetIO();
+            if (vio.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
+                ClientToScreen(h, &p);
+            vio.AddMousePosEvent((float)p.x, (float)p.y);
+        }
+    } else if (!leaveDuringVirtual) {
         std::lock_guard<std::recursive_mutex> lk(g_imgui);
         if (g_context)
             ImGui_ImplWin32_WndProcHandler(h, m, w, l);
@@ -984,6 +1066,7 @@ void RunFrame(HWND hwnd, const FrameInfo& info, Ops& ops, const Submit& submit)
         ops.NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGuiIO& io = ImGui::GetIO();
+        ApplyVirtualMouse(io);
         if (io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f)
             io.DisplayFramebufferScale = ImVec2((float)info.width / io.DisplaySize.x, (float)info.height / io.DisplaySize.y);
         io.MouseDrawCursor = false;
