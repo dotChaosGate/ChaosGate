@@ -26,6 +26,8 @@
   <ItemGroup Condition="'$(CHAOSGATE_PUBLIC)' != ''">
     <Compile Remove="Ext\**" />
     <AssemblyMetadata Include="ChaosGateBuild" Value="public" />
+    <!-- Core Pack: HUD layout and Smooth Fields on (API levels 23 and 24 usable), Smooth Fields live. -->
+    <AssemblyMetadata Include="ChaosGateCorePatch" Value="hud-layout 1.6.0" />
   </ItemGroup>
 
   <ItemGroup>
