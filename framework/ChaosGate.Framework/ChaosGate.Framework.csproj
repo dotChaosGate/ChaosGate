@@ -27,7 +27,7 @@
     <Compile Remove="Ext\**" />
     <AssemblyMetadata Include="ChaosGateBuild" Value="public" />
     <!-- Core Pack: HUD layout and Smooth Fields on (API levels 23 and 24 usable), Smooth Fields live. -->
-    <AssemblyMetadata Include="ChaosGateCorePatch" Value="hud-layout 1.7.0" />
+    <AssemblyMetadata Include="ChaosGateCorePatch" Value="hud-layout 1.7.1" />
   </ItemGroup>
 
   <ItemGroup>

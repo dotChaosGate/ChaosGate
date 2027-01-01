@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -1322,8 +1323,29 @@ VKAPI_ATTR void VKAPI_CALL CG_CmdSetScissor(VkCommandBuffer cmd, uint32_t first,
         hud = {};
     // HUD layout moves groups from where ultrawide put them.
     cg::hudlayout::ScissorOut moved;
-    const cg::hudlayout::UltrawideIn uw{hud.setViewport, hud.remap, hud.left, hud.right};
-    if (hud.scale != 8 || !cg::hudlayout::OnUltrawideScissor(cg::ultrawide::Vk, cmd, left, top, right, bottom, uw, 3584, -3584, moved))
+    // HUD layout works in the 4096 x 3584 space (scale 8). Client 0.1.825a_1 draws its HUD at scale 4 (2048 x 1792),
+    // so a clip goes in converted to that space (as ultrawide's own matching does) and what comes back is converted to
+    // the game's scale again.
+    bool matched = false;
+    if (hud.scale >= 1 && hud.scale <= 16) {
+        const double toHud = 8.0 / hud.scale, toGame = hud.scale / 8.0;
+        auto in = [&](int32_t x) { return int32_t(std::lround(x * toHud)); };
+        const cg::hudlayout::UltrawideIn uw8{hud.setViewport, hud.remap, in(hud.left), in(hud.right)};
+        matched = cg::hudlayout::OnUltrawideScissor(cg::ultrawide::Vk, cmd, in(left), in(top), in(right), in(bottom), uw8,
+                                                    3584, -3584, moved);
+        if (matched && hud.scale != 8) {
+            moved.viewport.x = float(moved.viewport.x * toGame);
+            moved.viewport.y = float(moved.viewport.y * toGame);
+            moved.viewport.width = float(moved.viewport.width * toGame);
+            moved.viewport.height = float(moved.viewport.height * toGame);
+            auto out = [&](int32_t x) { return int32_t(std::lround(x * toGame)); };
+            moved.left = out(moved.left);
+            moved.top = out(moved.top);
+            moved.right = out(moved.right);
+            moved.bottom = out(moved.bottom);
+        }
+    }
+    if (!matched)
         moved = {};
     if (moved.setViewport) {
         const VkViewport viewport{moved.viewport.x, moved.viewport.y, moved.viewport.width, moved.viewport.height,
@@ -1588,7 +1610,7 @@ extern "C" VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion
     p->pfnGetPhysicalDeviceProcAddr = nullptr;
     cg::Log("layer negotiated (interface 2)");
     // Core Pack: HUD layout and Smooth Fields on; checked by the Core Pack install scripts and in bug reports.
-    cg::Log("core patch: hud-layout 1.7.0");
+    cg::Log("core patch: hud-layout 1.7.1");
     if (!cg::renderer::Claim(cg::renderer::Vulkan))
         cg::Log("the DX12 overlay is active in this process; the Vulkan layer only passes calls through");
     return VK_SUCCESS;
