@@ -681,6 +681,8 @@ uint32_t OpenStreamPack(const char* path, const StreamTexture* rows, uint32_t co
         const std::wstring wide = FromUtf8(path);
         if (wide.empty())
             return Refuse("file name is not UTF-8");
+        const bool animePack = wide.ends_with(L"\\fragment-anime-2-repaints\\stream-pixels.bin")
+                            || wide.ends_with(L"/fragment-anime-2-repaints/stream-pixels.bin");
         auto pack = std::make_shared<Pack>();
         pack->file = CreateFileW(wide.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, nullptr);
         if (pack->file == INVALID_HANDLE_VALUE) {
@@ -733,6 +735,7 @@ uint32_t OpenStreamPack(const char* path, const StreamTexture* rows, uint32_t co
             r.entry.artW = row.width * scale;
             r.entry.artH = row.height * scale;
             r.entry.name = "texture pack";
+            r.entry.menuFeatherSource = animePack;
             r.entry.streamRow = uint32_t(pack->rows.size());
             pack->byHash.emplace(row.hash, r.entry.streamRow);
             pack->sizes[SizeKey(row.width, row.height)].rows++;
