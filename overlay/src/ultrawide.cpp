@@ -372,7 +372,7 @@ bool PatchWorld(std::vector<uint32_t>& code, FillBounds box)
         0x4002b, 3, first+11, Bits(-.0535f),
         0x4002b, 3, first+18, Bits(.533f),
         0x4002b, 3, first+19, Bits(.547f),
-        0x4002b, 3, first+31, Bits(-.52f),
+        0x4002b, 3, first+31, Bits(-.222f),
         0x4002b, 3, first+32, Bits(.35f),
         0x4002b, 3, first+41, Bits(0.f),
     };
