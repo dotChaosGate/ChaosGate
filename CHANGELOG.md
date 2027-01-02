@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- Fragment Ultrawide on Vulkan: what you type in the chat, and its cursor, stay inside the chat box. By HaseoSora.
+
 ## 0.8.48
 
 - Plugins can move, resize and hide parts of the game's own HUD, by XeroOmega. HUD Layout Editor works without the Core Pack.
