@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 0.8.49
 
 - Fragment Ultrawide on Vulkan: what you type in the chat, and its cursor, stay inside the chat box. By HaseoSora.
 
