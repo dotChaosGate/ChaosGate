@@ -160,6 +160,8 @@ struct Entry {
     uint32_t lastFormat = 0;
     // Bumped each time Update gives the entry new pixels; live images that showed older pixels are written again.
     uint32_t artGen = 0;
+    bool menuFeatherSource = false;
+    std::unique_ptr<Entry> menuFeatherArt;
 };
 
 inline bool IsStream(const Entry& e) { return (e.id & kStreamIdBit) != 0; }

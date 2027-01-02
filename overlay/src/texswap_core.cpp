@@ -1,5 +1,6 @@
 #include "texswap_core.h"
 #include "texswap_pack.h"
+#include "menu_feather.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -384,12 +385,27 @@ bool KeyMatches(const Key& k, uint32_t w, uint32_t h, uint32_t f, uint64_t exact
     return k.width == w && k.height == h && FormatAccepts(k.format, f) && k.hash == (k.match == AlphaMask ? mask : exact);
 }
 
+// The themed atlas keeps its registry priority. Its HD variant is used while the Anime 2.0 row is active.
+Entry* MenuFeatherArt(Entry& menu, uint32_t format)
+{
+    if (!menu.menuFeatherArt)
+        return &menu;
+    const Entry* pack = FindStreamArt(menu.key.width, menu.key.height, format, menu.key.hash);
+    return pack && pack->menuFeatherSource && pack->scale == kMenuFeatherScale
+        ? menu.menuFeatherArt.get() : &menu;
+}
+
+size_t RegisteredArtBytes(const Entry& entry)
+{
+    return entry.rgba->size() + (entry.menuFeatherArt ? entry.menuFeatherArt->rgba->size() : 0);
+}
+
 // Called with g_regLock held. The first enabled entry for this content, which is what the texture should show.
 Entry* Desired(uint32_t w, uint32_t h, uint32_t f, uint64_t exact, uint64_t mask)
 {
     for (auto& e : g_entries)
         if (e->enabled && KeyMatches(e->key, w, h, f, exact, mask))
-            return e.get();
+            return MenuFeatherArt(*e, f);
     return FindStreamArt(w, h, f, exact);
 }
 
@@ -871,6 +887,21 @@ uint32_t Add(const Key* key, const void* rgba, uint32_t width, uint32_t height, 
     e->artW = width;
     e->artH = height;
     e->scale = scale;
+    if (key->match == Exact && key->hash == kMenuAtlasHash &&
+        width == kMenuAtlasSide && height == kMenuAtlasSide &&
+        key->width == width && key->height == height && e->name.starts_with("MenuSkin ")) {
+        try {
+            auto hd = std::make_unique<Entry>();
+            hd->key = *key;
+            hd->artW = hd->artH = kMenuFeatherAtlasSide;
+            hd->scale = kMenuFeatherScale;
+            hd->name = e->name + " + Anime 2.0 HD feather";
+            hd->rgba = ComposeMenuFeather(*e->rgba);
+            e->menuFeatherArt = std::move(hd);
+        } catch (...) {
+            Log("texswap: could not allocate the Menu Colours HD feather atlas");
+        }
+    }
     std::unique_lock<std::mutex> lk(g_regLock, std::defer_lock);
     if (!LockRegistry(lk))
         return 0;
@@ -878,19 +909,27 @@ uint32_t Add(const Key* key, const void* rgba, uint32_t width, uint32_t height, 
         Log("texswap: refused '%s': replacement memory limit reached", label);
         return 0;
     }
+    if (g_regBytes + RegisteredArtBytes(*e) > kMaxRegistryBytes)
+        e->menuFeatherArt.reset();
+    const size_t registeredBytes = RegisteredArtBytes(*e);
     e->id = g_nextId++;
-    g_regBytes += bytes;
+    if (e->menuFeatherArt)
+        e->menuFeatherArt->id = g_nextId++;
+    g_regBytes += registeredBytes;
     Log("texswap: registered '%s' for %ux%u fmt=%u %s=%016llx art %ux%u (id %u)", label, key->width, key->height, key->format,
         key->match == AlphaMask ? "mask" : "exact", (unsigned long long)key->hash, width, height, e->id);
     const uint32_t id = e->id;
     try {
         g_entries.push_back(std::move(e));
     } catch (...) {
-        g_regBytes -= bytes;
+        g_regBytes -= registeredBytes;
         return 0;
     }
     g_regCount = (uint32_t)g_entries.size();
     g_regGen++;
+    if (const auto& hd = g_entries.back()->menuFeatherArt)
+        Log("texswap: prepared '%s' as %ux%u with the 64x64 Character Edit feather (id %u)", hd->name.c_str(), hd->artW,
+            hd->artH, hd->id);
     return id;
 }
 
@@ -903,7 +942,7 @@ void Remove(uint32_t id)
         if ((*it)->id != id)
             continue;
         Log("texswap: removed '%s' (id %u) after %llu replacements", (*it)->name.c_str(), id, (unsigned long long)(*it)->hits);
-        g_regBytes -= (*it)->rgba->size();
+        g_regBytes -= RegisteredArtBytes(**it);
         g_entries.erase(it);
         g_regCount = (uint32_t)g_entries.size();
         g_regGen++;
@@ -937,6 +976,14 @@ uint8_t Update(uint32_t id, const void* rgba, uint32_t width, uint32_t height, u
         // Same size as registered (so the memory count and the HD factor stay); texture pack rows have no pixels here.
         if (IsStream(*e) || !e->rgba || e->artW != width || e->artH != height)
             return 0;
+        if (e->menuFeatherArt) {
+            try {
+                e->menuFeatherArt->rgba = ComposeMenuFeather(*px);
+                e->menuFeatherArt->artGen++;
+            } catch (...) {
+                return 0;
+            }
+        }
         // Fills and the pack worker hold the old pixels by their shared pointer; they finish with those.
         e->rgba = std::move(px);
         e->artGen++;
@@ -971,9 +1018,10 @@ uint8_t GetInfo(uint32_t id, Info* out)
         return 0;
     for (auto& e : g_entries)
         if (e->id == id) {
-            out->hits = e->hits;
+            out->hits = e->hits + (e->menuFeatherArt ? e->menuFeatherArt->hits : 0);
             out->enabled = e->enabled ? 1 : 0;
-            out->lastFormat = e->lastFormat;
+            out->lastFormat = e->menuFeatherArt && e->menuFeatherArt->lastFormat
+                ? e->menuFeatherArt->lastFormat : e->lastFormat;
             return 1;
         }
     return 0;
@@ -990,7 +1038,7 @@ uint8_t GetShown(uint32_t id, Shown* out)
     const Entry* e = nullptr;
     for (auto& x : g_entries)
         if (x->id == id)
-            e = x.get();
+            e = MenuFeatherArt(*x, VK_FORMAT_R8G8B8A8_UNORM);
     if (!e)
         return 0;
     vk::AddShown(*e, out);
