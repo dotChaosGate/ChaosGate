@@ -1610,7 +1610,7 @@ extern "C" VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion
     p->pfnGetPhysicalDeviceProcAddr = nullptr;
     cg::Log("layer negotiated (interface 2)");
     // Core Pack: HUD layout and Smooth Fields on; checked by the Core Pack install scripts and in bug reports.
-    cg::Log("core patch: hud-layout 1.7.1");
+    cg::Log("core patch: hud-layout 1.8.0");
     if (!cg::renderer::Claim(cg::renderer::Vulkan))
         cg::Log("the DX12 overlay is active in this process; the Vulkan layer only passes calls through");
     return VK_SUCCESS;
